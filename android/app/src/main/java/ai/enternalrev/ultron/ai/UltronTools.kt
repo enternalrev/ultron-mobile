@@ -821,7 +821,8 @@ class UltronTools(
             val topics = json.optJSONArray("RelatedTopics")
             if (topics != null) {
                 var count = 0
-                for (i in 0 until topics.length() && count < 4) {
+                for (i in 0 until topics.length()) {
+                    if (count >= 4) break
                     val t = topics.optJSONObject(i) ?: continue
                     val text = t.optString("Text")
                     if (text.isNotBlank()) {
@@ -940,7 +941,7 @@ class UltronTools(
             val sb = StringBuilder()
             sb.append("$name${if (country.isNotBlank()) ", $country" else ""}: ${temp}°C (feels like ${feels}°C), $desc, humidity $humidity%, wind $wind km/h.")
             if (days != null && maxT != null && minT != null) {
-                val n = minOf(days.length(), maxT.length(), minT.length(), 3)
+                val n = minOf(minOf(days.length(), maxT.length()), minT.length(), 3)
                 for (i in 0 until n) {
                     val label = if (i == 0) "Today" else days.optString(i)
                     val dc = if (dayCodes != null && i < dayCodes.length()) weatherDescription(dayCodes.optInt(i)) else ""
