@@ -23,6 +23,7 @@ data class ResolvedProvider(
     val baseUrl: String,
     val model: String,
     val builtIn: Boolean,
+    val models: List<String> = emptyList(),
 )
 
 /** Routes turns, key tests and model listings to Gemini or an OpenAI-compatible provider. */
@@ -41,6 +42,7 @@ class LlmClient {
                     baseUrl = p.baseUrl,
                     model = p.model,
                     builtIn = false,
+                    models = p.models,
                 )
             }
         }
@@ -131,7 +133,7 @@ class LlmClient {
             if (settings.activeProviderId != PROVIDER_GEMINI) {
                 val p = settings.customProviders.firstOrNull { it.id == settings.activeProviderId }
                 if (p != null) {
-                    return ResolvedProvider(p.id, p.name, p.protocol, p.baseUrl, p.model, false)
+                    return ResolvedProvider(p.id, p.name, p.protocol, p.baseUrl, p.model, false, p.models)
                 }
             }
             return ResolvedProvider(

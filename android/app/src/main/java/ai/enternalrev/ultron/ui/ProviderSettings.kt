@@ -62,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -95,6 +96,7 @@ private fun SmallButton(
     enabled: Boolean = true,
     filled: Boolean = false,
     danger: Boolean = false,
+    icon: ImageVector? = null,
 ) {
     val hud = LocalHud.current
     val content = when {
@@ -117,6 +119,10 @@ private fun SmallButton(
                 disabledContentColor = hud.dim,
             ),
         ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+            }
             Text(text, style = MaterialTheme.typography.labelMedium)
         }
     } else {
@@ -133,6 +139,10 @@ private fun SmallButton(
                 disabledContentColor = hud.dim,
             ),
         ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+            }
             Text(text, style = MaterialTheme.typography.labelMedium)
         }
     }
