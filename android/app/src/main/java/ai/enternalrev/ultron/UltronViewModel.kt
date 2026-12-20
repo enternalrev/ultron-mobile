@@ -5,12 +5,15 @@ import ai.enternalrev.ultron.ai.LlmTurnResult
 import ai.enternalrev.ultron.ai.ResolvedProvider
 import ai.enternalrev.ultron.ai.SystemPrompt
 import ai.enternalrev.ultron.ai.UltronTools
+import ai.enternalrev.ultron.audio.UltronSoundFx
+import ai.enternalrev.ultron.data.AgentBus
 import ai.enternalrev.ultron.data.COMPANIONS
 import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.ChatStore
 import ai.enternalrev.ultron.data.CustomProvider
 import ai.enternalrev.ultron.data.MemoryItem
 import ai.enternalrev.ultron.data.MemoryStore
+import ai.enternalrev.ultron.data.OVERLAY_STYLE_IDS
 import ai.enternalrev.ultron.data.PROVIDER_GEMINI
 import ai.enternalrev.ultron.data.SecretStore
 import ai.enternalrev.ultron.data.Settings
@@ -19,6 +22,7 @@ import ai.enternalrev.ultron.data.THEME_IDS
 import ai.enternalrev.ultron.data.ToolEvent
 import ai.enternalrev.ultron.data.VOICE_PROFILE_IDS
 import ai.enternalrev.ultron.service.AlwaysOnService
+import ai.enternalrev.ultron.service.CompanionOverlayService
 import ai.enternalrev.ultron.service.DeviceAccessibilityService
 import ai.enternalrev.ultron.service.ScreenShare
 import ai.enternalrev.ultron.service.ScreenShareService
@@ -102,6 +106,8 @@ data class UltronState(
     val accessibilityEnabled: Boolean = false,
     val notificationAccessEnabled: Boolean = false,
     val batteryUnrestricted: Boolean = false,
+    /** "Display over other apps" permission granted for the floating companion. */
+    val overlayPermission: Boolean = false,
 ) {
     val lastReply: ChatMessage? get() = messages.lastOrNull { it.role == "model" }
 
@@ -319,13 +325,16 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         } catch (_: Exception) {
             false
         }
+        val overlay = CompanionOverlayService.canOverlay(ctx)
         _state.update {
             it.copy(
                 accessibilityEnabled = acc,
                 notificationAccessEnabled = notif,
                 batteryUnrestricted = batt,
+                overlayPermission = overlay,
             )
         }
+        CompanionOverlayService.sync(ctx)
     }
 
     fun downloadWakeModel() {
@@ -708,6 +717,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         val userMsg = ChatMessage(nextId++, "user", text)
         val withUser = current.messages + userMsg
         chatStore.save(withUser)
+        AgentBus.begin(text)
         _state.update {
             it.copy(
                 messages = withUser,
@@ -762,7 +772,13 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                         history = history,
                         userText = text,
                         declarations = tools.declarations(),
-                        executor = { name, args -> tools.execute(name, args) },
+                        executor = { name, args ->
+                            val step = AgentBus.labelFor(name, args)
+                            AgentBus.stepStart(step)
+                            val res = tools.execute(name, args)
+                            AgentBus.stepDone(step, res.ok)
+                            res
+                        },
                         isCancelled = { cancelRequested },
                         onDelta = { piece ->
                             if (firstTokenAt == 0L) firstTokenAt = System.currentTimeMillis()
@@ -827,6 +843,8 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun finishTurnWithError(message: String) {
         autoListenArmed = false
+        AgentBus.finish(false)
+        runCatching { UltronSoundFx.error(getApplication()) }
         if (_state.value.speaking) speech.stop()
         val msgs = _state.value.messages + ChatMessage(nextId++, "error", "LINK ERROR // $message")
         chatStore.save(msgs)
@@ -859,6 +877,8 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         val msg = ChatMessage(nextId++, "model", reply, events)
         val msgs = _state.value.messages + msg
         chatStore.save(msgs)
+        AgentBus.finish(!cancelled)
+        runCatching { if (cancelled) UltronSoundFx.standby(getApplication()) else UltronSoundFx.success(getApplication()) }
         _state.update {
             it.copy(
                 messages = msgs,
@@ -916,6 +936,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.isListening) listener.cancel()
         if (_state.value.speaking) speech.stop()
         if (!_state.value.isBusy) {
+            AgentBus.clear()
             _state.update {
                 it.copy(
                     isListening = false,
@@ -1081,6 +1102,9 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             companionBond = s.companionBond.coerceAtLeast(0),
             companionX = s.companionX.coerceIn(0f, 1f),
             companionY = s.companionY.coerceIn(0f, 1f),
+            companionOverlayMode = if (s.companionOverlayMode in setOf("working", "always")) s.companionOverlayMode else "working",
+            companionOverlayEdge = if (s.companionOverlayEdge in setOf("left", "right", "top", "bottom")) s.companionOverlayEdge else "right",
+            companionOverlayStyle = if (s.companionOverlayStyle in OVERLAY_STYLE_IDS) s.companionOverlayStyle else "companion",
         )
         settingsRepo.save(clean)
         _state.update { it.copy(settings = clean) }
@@ -1090,6 +1114,15 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (clean.alwaysOn && prev.wakeEngine != clean.wakeEngine) {
             runCatching { AlwaysOnService.start(getApplication(), clean.wakeWord) }
+        }
+        if (
+            prev.companionOverlayEnabled != clean.companionOverlayEnabled ||
+            prev.companionOverlayMode != clean.companionOverlayMode ||
+            prev.companionOverlayEdge != clean.companionOverlayEdge ||
+            prev.companionOverlayStyle != clean.companionOverlayStyle ||
+            prev.companionId != clean.companionId
+        ) {
+            CompanionOverlayService.sync(getApplication())
         }
     }
 

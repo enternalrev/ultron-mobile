@@ -53,3 +53,22 @@ Device control & notifications:
 YouTube:
   YouTube is a trademark of Google LLC. ULTRON opens the installed YouTube
   app and searches it; it is not affiliated with or endorsed by Google.
+
+
+Floating companion overlay, agent task progress, YouTube automation and
+procedural earcons:
+  Portions of these features (floating task overlay concept, YouTube query
+  cleaning / top-video scraping / deep-link playback, and procedural wake /
+  standby earcons) were adapted from the JARVIS Android tutorial playlist
+  by Tech GPTx (https://github.com/techgptx/Playlist), used under the
+  Tech GPTx Source Code & Content Creator License (TAMCL v1.0),
+  Copyright (c) 2026 Tech GPTx (Tech GP Tax) / Rehaan. All Rights Reserved.
+
+  Original Source Code & Tutorial by Tech GPTx: https://github.com/techgptx/Playlist
+
+  Per TAMCL v1.0, any video, post, stream, course or article that uses,
+  demonstrates, showcases, reviews, forks or builds upon this codebase or
+  its architecture must give a 100% visible, prominent credit to
+  "Tech GPTx" (verbal credit in audio, credit in the first 3 lines of the
+  description, and an on-screen watermark during app demonstrations), and
+  this attribution must be preserved in all copies, forks and mirrors.

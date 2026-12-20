@@ -1,5 +1,7 @@
 package ai.enternalrev.ultron.ai
 
+import ai.enternalrev.ultron.automation.YouTubeAutomation
+import ai.enternalrev.ultron.data.AgentBus
 import ai.enternalrev.ultron.data.MemoryStore
 import ai.enternalrev.ultron.service.DeviceAccessibilityService
 import ai.enternalrev.ultron.service.UltronNotificationListener
@@ -263,10 +265,11 @@ class UltronTools(
             name = "send_whatsapp",
             category = "Automation",
             mode = "GHOST",
-            description = "Open WhatsApp with a chat to a phone number and the message pre-filled in the text box. The Boss only taps send; this never sends silently. If the Boss has not given a number, ask which number first (or check recall_memory for a saved contact).",
+            description = "Open WhatsApp with a chat to a phone number and the message pre-filled in the text box. By default the Boss taps send; set auto_send=true only when the Boss explicitly asked you to send it, and ULTRON Device Control accessibility is enabled. If the Boss has not given a number, ask which number first (or check recall_memory for a saved contact).",
             params = listOf(
                 ToolParam("phone_number", "STRING", "Recipient phone number with country code if known (digits, may include + or spaces)."),
                 ToolParam("message", "STRING", "The full text of the WhatsApp message to pre-fill."),
+                ToolParam("auto_send", "BOOLEAN", "When true and accessibility is enabled, tap the WhatsApp send button automatically after the chat opens.", required = false),
             ),
         ),
         ToolSpec(
@@ -279,9 +282,22 @@ class UltronTools(
             name = "play_youtube",
             category = "Automation",
             mode = "SONIC",
-            description = "Play a song or video on YouTube. Opens the YouTube app, searches for the query and (when ULTRON Device Control accessibility is enabled) taps the first result to start playback automatically. Use this whenever the Boss says \"play <name> on YouTube\" or asks to play a song.",
+            description = "Play a song or video on YouTube. Cleans the spoken query, looks up the top matching video and deep-links straight into playback; if the lookup fails it opens YouTube search and (when ULTRON Device Control accessibility is enabled) taps the first result automatically. Use this whenever the Boss says \"play <name> on YouTube\" or asks to play a song.",
             params = listOf(
                 ToolParam("query", "STRING", "Song, video or artist to search for and play."),
+            ),
+        ),
+        ToolSpec(
+            name = "youtube_control",
+            category = "Automation",
+            mode = "SONIC",
+            description = "Control YouTube playback and the open YouTube screen: play_pause, next, previous, stop, search (query), subscribe, fullscreen, skip_ad, like. Actions that tap on-screen buttons require ULTRON Device Control accessibility.",
+            params = listOf(
+                ToolParam(
+                    "action", "STRING", "The YouTube action to perform.",
+                    options = listOf("play_pause", "next", "previous", "stop", "search", "subscribe", "fullscreen", "skip_ad", "like"),
+                ),
+                ToolParam("query", "STRING", "Search query for the search action.", required = false),
             ),
         ),
         ToolSpec(
@@ -418,9 +434,10 @@ class UltronTools(
                 "delete_memory" -> deleteMemory(args.int("id", -1))
                 "set_timer" -> setTimer(args.int("seconds", 60), args.str("label", "Timer"))
                 "send_sms" -> sendSms(args.str("phone_number"), args.str("message"))
-                "send_whatsapp" -> sendWhatsApp(args.str("phone_number"), args.str("message"))
+                "send_whatsapp" -> sendWhatsApp(args.str("phone_number"), args.str("message"), args.bool("auto_send"))
                 "see_screen" -> seeScreen()
                 "play_youtube" -> playYoutube(args.str("query"))
+                "youtube_control" -> youtubeControl(args.str("action"), args.str("query"))
                 "device_action" -> deviceAction(args)
                 "read_screen" -> readScreen()
                 "read_notifications" -> readNotifications(args.int("limit", 8))
@@ -699,7 +716,7 @@ class UltronTools(
         }
     }
 
-    private fun sendWhatsApp(number: String, message: String): ToolResult {
+    private fun sendWhatsApp(number: String, message: String, autoSend: Boolean = false): ToolResult {
         val raw = number.trim()
         if (raw.isEmpty()) {
             return ToolResult(false, "No WhatsApp number was given. Ask the Boss which phone number to message.")
@@ -741,6 +758,16 @@ class UltronTools(
                     else -> "WhatsApp / browser"
                 }
                 val payload = JSONObject().put("number", "+$digits").put("chars", text.length)
+                if (autoSend && intent.action != Intent.ACTION_SENDTO && DeviceAccessibilityService.isEnabled(context)) {
+                    DeviceAccessibilityService.scheduleWhatsAppSend(2600L)
+                    payload.put("auto_send", true)
+                    AgentBus.emitPulse("WHATSAPP · SENDING")
+                    return ToolResult(
+                        true,
+                        "Opened $via for +$digits with the ${text.length}-character message and tapping send automatically.",
+                        payload,
+                    )
+                }
                 return ToolResult(
                     true,
                     "Opened $via with the chat to +$digits and the ${text.length}-character message pre-filled. The Boss only needs to tap send.",
@@ -856,54 +883,61 @@ class UltronTools(
     private fun playYoutube(query: String): ToolResult {
         val q = query.trim()
         if (q.isEmpty()) return ToolResult(false, "No song or video name was given.")
-        val enc = URLEncoder.encode(q, "UTF-8").replace("+", "%20")
-        val webUrl = "https://www.youtube.com/results?search_query=$enc"
-        val vndUrl = "vnd.youtube://results?search_query=$enc"
-        val pm = context.packageManager
-        fun installed(pkg: String): Boolean = try {
-            @Suppress("DEPRECATION")
-            pm.getPackageInfo(pkg, 0) != null
-        } catch (_: Exception) {
-            false
+        val res = YouTubeAutomation.play(context, q)
+        val payload = JSONObject()
+            .put("query", res.query)
+            .put("mode", res.mode)
+            .put("ok", res.ok)
+        if (res.videoId != null) payload.put("video_id", res.videoId)
+        if (res.ok) AgentBus.emitPulse("YOUTUBE · ${res.query.take(20)}")
+        return ToolResult(res.ok, res.message, payload)
+    }
+
+    private fun youtubeControl(action: String, query: String): ToolResult {
+        val act = action.trim().lowercase(Locale.ROOT)
+        if (act.isEmpty()) return ToolResult(false, "No YouTube action was given.")
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        fun mediaKey(code: Int, label: String): ToolResult {
+            return try {
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                AgentBus.emitPulse("YOUTUBE · ${label.uppercase(Locale.ROOT)}")
+                ToolResult(true, "YouTube: $label.")
+            } catch (e: Exception) {
+                ToolResult(false, "Media key dispatch failed: ${e.message ?: "unknown error"}.")
+            }
         }
-        val yt = "com.google.android.youtube"
-        var openedInYouTube = false
-        if (installed(yt)) {
-            val candidates = listOf(
-                Intent(Intent.ACTION_VIEW, Uri.parse(vndUrl)).setPackage(yt),
-                Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).setPackage(yt),
-            )
-            for (i in candidates) {
-                try {
-                    context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    openedInYouTube = true
-                    break
-                } catch (_: Exception) {
+        return when (act) {
+            "play_pause", "pause", "resume", "play" ->
+                mediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, "play/pause toggled")
+            "next" -> mediaKey(KeyEvent.KEYCODE_MEDIA_NEXT, "next video")
+            "previous" -> mediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS, "previous video")
+            "stop" -> mediaKey(KeyEvent.KEYCODE_MEDIA_STOP, "stopped")
+            "search" -> {
+                val q = query.trim()
+                if (q.isEmpty()) return ToolResult(false, "youtube_control search needs a query.")
+                val res = YouTubeAutomation.play(context, q)
+                ToolResult(res.ok, res.message, JSONObject().put("query", res.query).put("mode", res.mode))
+            }
+            "subscribe", "fullscreen", "skip_ad", "like" -> {
+                if (!DeviceAccessibilityService.isEnabled(context)) {
+                    return ToolResult(false, "Device control is not enabled. Ask the Boss to open CONFIG → DEVICE CONTROL in ULTRON and enable Accessibility.")
+                }
+                val ok = when (act) {
+                    "subscribe" -> DeviceAccessibilityService.youtubeSubscribe(context)
+                    "fullscreen" -> DeviceAccessibilityService.youtubeFullscreen(context)
+                    "skip_ad" -> DeviceAccessibilityService.youtubeSkipAd(context)
+                    else -> DeviceAccessibilityService.youtubeLike(context)
+                }
+                if (ok) {
+                    AgentBus.emitPulse("YOUTUBE · ${act.uppercase(Locale.ROOT)}")
+                    ToolResult(true, "Tapped ${act.replace('_', ' ')} on the YouTube screen.")
+                } else {
+                    ToolResult(false, "Could not find the ${act.replace('_', ' ')} button on screen. Open a YouTube video first, then try again.")
                 }
             }
+            else -> ToolResult(false, "Unknown YouTube action '$act'. Use play_pause, next, previous, stop, search, subscribe, fullscreen, skip_ad or like.")
         }
-        if (!openedInYouTube) {
-            try {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: Exception) {
-                return ToolResult(false, "Could not open YouTube or a browser: ${e.message ?: "no activity"}")
-            }
-        }
-        val accessibility = DeviceAccessibilityService.isEnabled(context)
-        if (accessibility && openedInYouTube) {
-            DeviceAccessibilityService.schedulePlayFirstResult(2800L)
-            return ToolResult(
-                true,
-                "Opened YouTube and searched for \"$q\". Tapping the first video result now to start playing it. If it is not the track the Boss wanted, ask which result to pick or say next.",
-                JSONObject().put("query", q).put("autoplay", true).put("app", "youtube"),
-            )
-        }
-        val note = if (openedInYouTube) {
-            "YouTube is open with search results for \"$q\". Enable ULTRON Device Control in CONFIG → DEVICE CONTROL (Android accessibility settings) and I can tap the first result to play automatically; for now tap the first video."
-        } else {
-            "Opened YouTube search results for \"$q\" in the browser. Install the YouTube app and enable ULTRON Device Control so I can auto-play the first result."
-        }
-        return ToolResult(true, note, JSONObject().put("query", q).put("autoplay", false))
     }
 
     private fun deviceAction(args: JSONObject): ToolResult {

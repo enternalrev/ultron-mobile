@@ -2,6 +2,7 @@ package ai.enternalrev.ultron.service
 
 import ai.enternalrev.ultron.MainActivity
 import ai.enternalrev.ultron.R
+import ai.enternalrev.ultron.audio.UltronSoundFx
 import ai.enternalrev.ultron.data.SettingsRepository
 import ai.enternalrev.ultron.voice.VoskWakeListener
 import ai.enternalrev.ultron.voice.WakeEngine
@@ -79,6 +80,7 @@ class AlwaysOnService : Service() {
         val action = intent?.action ?: ACTION_START
         when (action) {
             ACTION_STOP -> {
+                runCatching { UltronSoundFx.standby(this) }
                 stopSentry()
                 return START_NOT_STICKY
             }
@@ -207,6 +209,7 @@ class AlwaysOnService : Service() {
         } catch (_: Exception) {
         }
         setStatus("WAKE WORD DETECTED")
+        runCatching { UltronSoundFx.wake(this) }
         val a = agent ?: HeadlessAgent(
             context = this,
             onStatus = { s -> setStatus(s) },

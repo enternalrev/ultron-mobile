@@ -1,5 +1,6 @@
 package ai.enternalrev.ultron.ai
 
+import ai.enternalrev.ultron.data.AgentBus
 import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.Settings
 import ai.enternalrev.ultron.data.ToolEvent
@@ -155,7 +156,7 @@ class OpenAiClient(
                 } catch (e: Exception) {
                     ToolResult(false, "Tool failed: ${e.message ?: e.javaClass.simpleName}.")
                 }
-                val event = ToolEvent(c.name, result.summary, result.ok)
+                val event = ToolEvent(c.name, result.summary, result.ok, AgentBus.labelFor(c.name, args))
                 events.add(event)
                 onTool(event)
                 result.imageJpeg?.let { pendingImages.add(it) }

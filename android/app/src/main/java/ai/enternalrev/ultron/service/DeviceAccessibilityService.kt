@@ -1,5 +1,6 @@
 package ai.enternalrev.ultron.service
 
+import ai.enternalrev.ultron.data.AgentBus
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
@@ -56,7 +57,9 @@ class DeviceAccessibilityService : AccessibilityService() {
             else -> -1
         }
         if (code < 0) return false
-        return performGlobalAction(code)
+        val ok = performGlobalAction(code)
+        if (ok) AgentBus.emitPulse("KEY · ${action.lowercase(Locale.ROOT).replace('_', ' ')}")
+        return ok
     }
 
     private fun collectNodes(root: AccessibilityNodeInfo?): List<AccessibilityNodeInfo> {
@@ -129,7 +132,9 @@ class DeviceAccessibilityService : AccessibilityService() {
             if (exact) fields.any { it == target } else fields.any { it.contains(target) }
         }
         val pick = matches.getOrNull(index.coerceAtLeast(0)) ?: return false
-        return clickNode(pick)
+        val ok = clickNode(pick)
+        if (ok) emitNodeTap("TAP · ${text.take(18)}", pick)
+        return ok
     }
 
     private fun clickIdInternal(id: String, index: Int): Boolean {
@@ -141,7 +146,9 @@ class DeviceAccessibilityService : AccessibilityService() {
             vid == target || vid.endsWith(":id/$target")
         }
         val pick = matches.getOrNull(index.coerceAtLeast(0)) ?: return false
-        return clickNode(pick)
+        val ok = clickNode(pick)
+        if (ok) emitNodeTap("TAP · ${id.take(18)}", pick)
+        return ok
     }
 
     private fun setTextInternal(text: String): Boolean {
@@ -178,7 +185,9 @@ class DeviceAccessibilityService : AccessibilityService() {
 
     private fun tapInternal(x: Float, y: Float): Boolean {
         val path = Path().apply { moveTo(x, y) }
-        return gesture(path, 60L)
+        val ok = gesture(path, 60L)
+        if (ok) AgentBus.emitTap("TAP", x, y)
+        return ok
     }
 
     private fun swipeInternal(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
@@ -186,7 +195,40 @@ class DeviceAccessibilityService : AccessibilityService() {
             moveTo(x1, y1)
             lineTo(x2, y2)
         }
-        return gesture(path, durationMs)
+        val ok = gesture(path, durationMs)
+        if (ok) AgentBus.emitSwipe("SWIPE", x1, y1, x2, y2)
+        return ok
+    }
+
+    private fun emitNodeTap(label: String, node: AccessibilityNodeInfo?) {
+        try {
+            val rect = android.graphics.Rect()
+            node?.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                AgentBus.emitTap(label, rect.exactCenterX(), rect.exactCenterY())
+            } else {
+                AgentBus.emitPulse(label)
+            }
+        } catch (_: Exception) {
+            AgentBus.emitPulse(label)
+        }
+    }
+
+    /** Clicks the first visible node matching any label (text/contentDescription) or view id. */
+    private fun clickMatching(labels: List<String>, ids: List<String>): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val nodes = collectNodes(root).filter { it.isVisibleToUser }
+        val lowered = labels.map { it.lowercase(Locale.ROOT) }
+        val pick = nodes.firstOrNull { n ->
+            val vid = n.viewIdResourceName ?: ""
+            val idMatch = ids.any { vid == it || vid.endsWith(":id/$it") }
+            val t = n.text?.toString()?.lowercase(Locale.ROOT).orEmpty()
+            val d = n.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+            idMatch || lowered.any { l -> t.contains(l) || d.contains(l) }
+        } ?: return false
+        val ok = clickNode(pick)
+        if (ok) emitNodeTap("TAP · ${labels.firstOrNull().orEmpty().take(18)}", pick)
+        return ok
     }
 
     private fun dumpScreenText(): String {
@@ -218,7 +260,9 @@ class DeviceAccessibilityService : AccessibilityService() {
             val d = (n.contentDescription?.toString() ?: "").lowercase(Locale.ROOT)
             d.contains("video") && clickableAncestor(n) != null
         }
-        return clickNode(target)
+        val ok = clickNode(target)
+        if (ok) emitNodeTap("PLAY RESULT", target)
+        return ok
     }
 
     companion object {
@@ -287,6 +331,60 @@ class DeviceAccessibilityService : AccessibilityService() {
 
         fun readScreenText(context: Context): String =
             runOnService { it.dumpScreenText() } ?: ""
+
+        /** Alias used by the YouTube automation pipeline. */
+        fun triggerYouTubeAutoPlay(delayMs: Long = 2600L) = schedulePlayFirstResult(delayMs)
+
+        fun youtubeSubscribe(context: Context): Boolean =
+            runOnService { it.clickMatching(listOf("subscribe", "subscribed"), listOf("subscribe_button", "subscribe")) } ?: false
+
+        fun youtubeFullscreen(context: Context): Boolean =
+            runOnService { it.clickMatching(listOf("fullscreen", "full screen"), listOf("fullscreen_button", "fullscreen")) } ?: false
+
+        fun youtubeSkipAd(context: Context): Boolean =
+            runOnService { it.clickMatching(listOf("skip ad", "skip ads", "skip"), listOf("skip_ad_button", "skip_button", "ad_skip")) } ?: false
+
+        fun youtubeLike(context: Context): Boolean =
+            runOnService { it.clickMatching(listOf("like this video", "like"), listOf("like_button", "like")) } ?: false
+
+        fun youtubeSearchInApp(context: Context, query: String): Boolean =
+            runOnService { svc ->
+                if (!svc.clickMatching(listOf("search", "search youtube"), listOf("search_button", "search"))) return@runOnService false
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    try {
+                        svc.setTextInternal(query)
+                        svc.clickMatching(listOf("search", "go"), listOf("search_button", "search"))
+                    } catch (_: Exception) {
+                    }
+                }, 450L)
+                true
+            } ?: false
+
+        /** Taps the WhatsApp send button if the chat screen is open. */
+        fun sendWhatsApp(context: Context): Boolean =
+            runOnService { it.clickMatching(listOf("send"), listOf("send", "send_button")) } ?: false
+
+        /** Retries tapping the WhatsApp send button while the chat screen settles. */
+        fun scheduleWhatsAppSend(delayMs: Long = 2400L) {
+            val handler = Handler(Looper.getMainLooper())
+            var attempts = 0
+            val maxAttempts = 6
+            val runnable = object : Runnable {
+                override fun run() {
+                    val svc = instance ?: return
+                    val ok = try {
+                        svc.clickMatching(listOf("send"), listOf("send", "send_button"))
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!ok && attempts < maxAttempts) {
+                        attempts++
+                        handler.postDelayed(this, 700L)
+                    }
+                }
+            }
+            handler.postDelayed(runnable, delayMs.coerceAtLeast(600L))
+        }
 
         /** After opening YouTube search, tap the first video result once results render. */
         fun schedulePlayFirstResult(delayMs: Long = 2600L) {

@@ -2,6 +2,7 @@ package ai.enternalrev.ultron.ui
 
 import ai.enternalrev.ultron.UltronState
 import ai.enternalrev.ultron.UltronViewModel
+import ai.enternalrev.ultron.data.AgentBus
 import ai.enternalrev.ultron.data.CompanionSpec
 import ai.enternalrev.ultron.data.companionById
 import androidx.compose.animation.AnimatedVisibility
@@ -104,6 +105,18 @@ fun CompanionOverlay(
         }
     }
 
+    // React to live on-device actions (taps, swipes, YouTube playback).
+    LaunchedEffect(Unit) {
+        AgentBus.actions.collect { act ->
+            hopTrigger++
+            excited = true
+            say(act.label, 1800L)
+            scope.launch {
+                delay(900)
+                excited = false
+            }
+        }
+    }
     // React to new replies.
     LaunchedEffect(state.lastReply?.id) {
         if (state.lastReply != null && !state.isBusy) {

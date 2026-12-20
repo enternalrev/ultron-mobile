@@ -3,7 +3,14 @@ package ai.enternalrev.ultron.ui
 import ai.enternalrev.ultron.UltronState
 import ai.enternalrev.ultron.UltronViewModel
 import ai.enternalrev.ultron.data.COMPANIONS
+import ai.enternalrev.ultron.data.OVERLAY_STYLES
 import ai.enternalrev.ultron.data.companionById
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings as AndroidSettings
+import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material3.Icon
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,6 +51,7 @@ import kotlin.math.roundToInt
 @Composable
 fun CompanionSection(state: UltronState, vm: UltronViewModel) {
     val hud = LocalHud.current
+    val context = LocalContext.current
     val s = state.settings
     val spec = companionById(s.companionId)
     var nameInput by remember(s.companionId, s.companionName) { mutableStateOf(s.companionName) }
@@ -146,6 +154,104 @@ fun CompanionSection(state: UltronState, vm: UltronViewModel) {
                 checked = s.companionChatter,
                 onChange = { vm.updateSettings(s.copy(companionChatter = it)) },
             )
+
+            HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 8.dp))
+
+            SettingToggleRow(
+                title = "Overlay over other apps",
+                subtitle = "Float the companion above every app while Ultron works. It glides to every tap and swipe Ultron makes and shows a live task panel.",
+                checked = s.companionOverlayEnabled,
+                onChange = { vm.updateSettings(s.copy(companionOverlayEnabled = it)) },
+            )
+
+            if (s.companionOverlayEnabled) {
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PulsingDot(
+                        color = if (state.overlayPermission) hud.signal else hud.dim,
+                        active = state.overlayPermission,
+                        size = 7,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (state.overlayPermission) "OVERLAY PERMISSION GRANTED"
+                        else "OVERLAY PERMISSION NEEDED",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (state.overlayPermission) hud.text else hud.muted,
+                    )
+                }
+                if (!state.overlayPermission) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent(
+                                        AndroidSettings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}"),
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            } catch (_: Exception) {
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, hud.line),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = hud.text),
+                        modifier = Modifier.height(48.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = hud.muted,
+                            modifier = Modifier.padding(end = 6.dp).height(16.dp),
+                        )
+                        Text("ALLOW DISPLAY OVER OTHER APPS", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Grant \"Display over other apps\" so the floating companion can appear above YouTube, WhatsApp and other apps.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = hud.muted,
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+                Text("OVERLAY MODE", style = MaterialTheme.typography.labelSmall, color = hud.muted)
+                Spacer(Modifier.height(6.dp))
+                SegmentedChips(
+                    options = listOf("working" to "WHILE WORKING", "always" to "ALWAYS"),
+                    selected = s.companionOverlayMode,
+                    onSelect = { vm.updateSettings(s.copy(companionOverlayMode = it)) },
+                )
+
+                Spacer(Modifier.height(10.dp))
+                Text("OVERLAY STYLE", style = MaterialTheme.typography.labelSmall, color = hud.muted)
+                Spacer(Modifier.height(6.dp))
+                SegmentedChips(
+                    options = OVERLAY_STYLES,
+                    selected = s.companionOverlayStyle,
+                    onSelect = { vm.updateSettings(s.copy(companionOverlayStyle = it)) },
+                )
+
+                Spacer(Modifier.height(10.dp))
+                Text("STARTING EDGE", style = MaterialTheme.typography.labelSmall, color = hud.muted)
+                Spacer(Modifier.height(6.dp))
+                SegmentedChips(
+                    options = listOf("left" to "LEFT", "right" to "RIGHT", "top" to "TOP", "bottom" to "BOTTOM"),
+                    selected = s.companionOverlayEdge,
+                    onSelect = {
+                        vm.updateSettings(
+                            s.copy(companionOverlayEdge = it, companionOverlayX = -1, companionOverlayY = -1),
+                        )
+                    },
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Drag the floating companion anywhere; double-tap to expand or collapse the live task panel; single-tap opens ULTRON. It hops on every action and glides to taps, swipes and YouTube results as Ultron controls the device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = hud.muted,
+                )
+            }
 
             HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 8.dp))
 

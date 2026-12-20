@@ -74,6 +74,19 @@ data class Settings(
     /** Normalised position on screen (0..1). */
     val companionX: Float = 0.76f,
     val companionY: Float = 0.60f,
+    /** Procedural sci-fi earcons for wake, actions, success and errors. */
+    val soundFx: Boolean = true,
+    /** Floating companion over other apps ("Display over other apps" permission). */
+    val companionOverlayEnabled: Boolean = false,
+    /** "working" = shown while Ultron runs a task/action, "always" = persistent floating companion. */
+    val companionOverlayMode: String = "working",
+    /** "right" | "left" | "top" | "bottom" */
+    val companionOverlayEdge: String = "right",
+    /** "companion" | "ghost" | "cat" | "star" | "hexagon" | "blob" | "orb" | "alien" */
+    val companionOverlayStyle: String = "companion",
+    /** Free overlay position in pixels (-1 = use edge preset). */
+    val companionOverlayX: Int = -1,
+    val companionOverlayY: Int = -1,
 )
 
 val GEMINI_MODELS = listOf(
@@ -126,6 +139,18 @@ val THEMES = listOf(
 
 val THEME_IDS = THEMES.map { it.first }.toSet()
 
+val OVERLAY_STYLES = listOf(
+    "companion" to "COMPANION",
+    "ghost" to "GHOST",
+    "cat" to "CAT",
+    "star" to "STAR",
+    "hexagon" to "HEXAGON",
+    "blob" to "BLOB",
+    "orb" to "ORB",
+    "alien" to "ALIEN",
+)
+val OVERLAY_STYLE_IDS = OVERLAY_STYLES.map { it.first }.toSet()
+
 val REPLY_STYLES = listOf(
     "concise" to "CONCISE",
     "balanced" to "BALANCED",
@@ -141,6 +166,8 @@ data class ToolEvent(
     val name: String,
     val summary: String,
     val ok: Boolean,
+    /** Short step label shown in the floating companion's task panel. */
+    val detail: String = "",
 )
 
 data class ChatMessage(

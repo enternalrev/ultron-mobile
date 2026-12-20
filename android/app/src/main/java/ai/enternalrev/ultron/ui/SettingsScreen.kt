@@ -692,6 +692,13 @@ fun SettingsScreen(
                 checked = s.keepScreenOn,
                 onChange = { vm.updateSettings(s.copy(keepScreenOn = it)) },
             )
+            HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 8.dp))
+            SettingToggleRow(
+                title = "Sound effects",
+                subtitle = "Procedural sci-fi earcons for wake, standby, task success and errors.",
+                checked = s.soundFx,
+                onChange = { vm.updateSettings(s.copy(soundFx = it)) },
+            )
             HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 10.dp))
             Text("CALLSIGN", style = MaterialTheme.typography.labelSmall, color = hud.muted)
             Spacer(Modifier.height(6.dp))
@@ -874,7 +881,7 @@ fun SettingsScreen(
                 Text("GITHUB  ·  enternalrev/ultron-mobile", style = MaterialTheme.typography.labelSmall, color = hud.muted)
             }
             Text(
-                "Inspired by AbuZar-Ansarii/Ultron (MIT). Fonts: Doto and JetBrains Mono (SIL OFL 1.1).",
+                "Inspired by AbuZar-Ansarii/Ultron (MIT). Fonts: Doto and JetBrains Mono (SIL OFL 1.1).\nFloating task overlay, YouTube automation and earcons adapted from the JARVIS tutorial by Tech GPTx (https://github.com/techgptx/Playlist).",
                 style = MaterialTheme.typography.bodySmall,
                 color = hud.dim,
             )

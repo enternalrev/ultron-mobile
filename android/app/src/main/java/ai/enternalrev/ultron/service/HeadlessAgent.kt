@@ -3,6 +3,8 @@ package ai.enternalrev.ultron.service
 import ai.enternalrev.ultron.ai.LlmClient
 import ai.enternalrev.ultron.ai.SystemPrompt
 import ai.enternalrev.ultron.ai.UltronTools
+import ai.enternalrev.ultron.audio.UltronSoundFx
+import ai.enternalrev.ultron.data.AgentBus
 import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.ChatStore
 import ai.enternalrev.ultron.data.MemoryStore
@@ -131,6 +133,7 @@ class HeadlessAgent(
             val userMsg = ChatMessage(nextId++, "user", text, time = now)
             val withUser = history + userMsg
             chatStore.save(withUser)
+            AgentBus.begin(text)
 
             val deviceLine = "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
             val time = SimpleDateFormat("EEEE, dd MMMM yyyy · HH:mm", Locale.getDefault()).format(Date(now))
@@ -160,7 +163,13 @@ class HeadlessAgent(
                         history = history.takeLast(historyLimit),
                         userText = text,
                         declarations = tools.declarations(),
-                        executor = { name, args -> tools.execute(name, args) },
+                        executor = { name, args ->
+                            val step = AgentBus.labelFor(name, args)
+                            AgentBus.stepStart(step)
+                            val res = tools.execute(name, args)
+                            AgentBus.stepDone(step, res.ok)
+                            res
+                        },
                         isCancelled = { !active },
                         onDelta = { piece ->
                             if (streamVoice && active) {
@@ -185,12 +194,16 @@ class HeadlessAgent(
                 if (!active) return@launch
                 val msg = "I could not complete that request: ${e.message ?: "link error"}."
                 chatStore.save(withUser + ChatMessage(nextId++, "error", msg))
+                AgentBus.finish(false)
+                runCatching { UltronSoundFx.error(appContext) }
                 speakAndFinish(msg)
                 return@launch
             }
             if (!active) return@launch
             val reply = result.text.ifBlank { if (result.toolEvents.isNotEmpty()) "Done, Boss." else "…" }
             chatStore.save(withUser + ChatMessage(nextId++, "model", reply, result.toolEvents))
+            AgentBus.finish(!result.cancelled)
+            runCatching { if (result.cancelled) UltronSoundFx.standby(appContext) else UltronSoundFx.success(appContext) }
 
             if (!settings.voiceReplies) {
                 finish()
@@ -249,6 +262,7 @@ class HeadlessAgent(
 
     fun cancel() {
         active = false
+        AgentBus.clear()
         watchdogJob?.cancel()
         speakJob?.cancel()
         captureJob?.cancel()

@@ -1,5 +1,6 @@
 package ai.enternalrev.ultron.ai
 
+import ai.enternalrev.ultron.data.AgentBus
 import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.DEFAULT_GEMINI_MODEL
 import ai.enternalrev.ultron.data.Settings
@@ -160,7 +161,7 @@ class GeminiClient(
                 } catch (e: Exception) {
                     ToolResult(false, "Tool failed: ${e.message ?: e.javaClass.simpleName}.")
                 }
-                val event = ToolEvent(name, result.summary, result.ok)
+                val event = ToolEvent(name, result.summary, result.ok, AgentBus.labelFor(name, args))
                 events.add(event)
                 onTool(event)
                 result.imageJpeg?.let { pendingImages.add(it) }

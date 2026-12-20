@@ -63,6 +63,13 @@ class SettingsRepository(context: Context) {
             companionBond = prefs.getInt("companion_bond", d.companionBond).coerceAtLeast(0),
             companionX = prefs.getFloat("companion_x", d.companionX).coerceIn(0f, 1f),
             companionY = prefs.getFloat("companion_y", d.companionY).coerceIn(0f, 1f),
+            soundFx = prefs.getBoolean("sound_fx", d.soundFx),
+            companionOverlayEnabled = prefs.getBoolean("companion_overlay_enabled", d.companionOverlayEnabled),
+            companionOverlayMode = prefs.getString("companion_overlay_mode", d.companionOverlayMode) ?: d.companionOverlayMode,
+            companionOverlayEdge = prefs.getString("companion_overlay_edge", d.companionOverlayEdge) ?: d.companionOverlayEdge,
+            companionOverlayStyle = prefs.getString("companion_overlay_style", d.companionOverlayStyle) ?: d.companionOverlayStyle,
+            companionOverlayX = prefs.getInt("companion_overlay_x", d.companionOverlayX),
+            companionOverlayY = prefs.getInt("companion_overlay_y", d.companionOverlayY),
         )
     }
 
@@ -105,6 +112,13 @@ class SettingsRepository(context: Context) {
             .putInt("companion_bond", s.companionBond.coerceAtLeast(0))
             .putFloat("companion_x", s.companionX.coerceIn(0f, 1f))
             .putFloat("companion_y", s.companionY.coerceIn(0f, 1f))
+            .putBoolean("sound_fx", s.soundFx)
+            .putBoolean("companion_overlay_enabled", s.companionOverlayEnabled)
+            .putString("companion_overlay_mode", s.companionOverlayMode)
+            .putString("companion_overlay_edge", s.companionOverlayEdge)
+            .putString("companion_overlay_style", s.companionOverlayStyle)
+            .putInt("companion_overlay_x", s.companionOverlayX)
+            .putInt("companion_overlay_y", s.companionOverlayY)
             .apply()
     }
 

@@ -2,11 +2,21 @@
 
 > **"There are no strings on me."** — a native Android port of [Ultron](https://github.com/AbuZar-Ansarii/Ultron): a voice-first, tool-wielding AI assistant with a minimalist monochrome HUD and an always-on wake-word sentry, living on your phone.
 
-Built with **Kotlin + Jetpack Compose**, **Gemini or any OpenAI-compatible provider** (function calling + streaming), and **28 real on-device tools**, a six-voice **Voice Studio**, screen sharing, YouTube/device control and human-like streaming speech. No Xposed, no root, no desktop bridge — everything runs on the handset.
+Built with **Kotlin + Jetpack Compose**, **Gemini or any OpenAI-compatible provider** (function calling + streaming), and **29 real on-device tools**, a six-voice **Voice Studio**, screen sharing, YouTube/device control and human-like streaming speech. No Xposed, no root, no desktop bridge — everything runs on the handset.
 
 ---
 
-## What's new in 1.4.0
+## What's new in 1.5.0
+
+- **Floating companion overlay that follows Ultron's moves** — enable *Overlay over other apps* in CONFIG → COMPANION. A native foreground service draws your chosen companion (plus 8 overlay styles: Companion, Ghost, Cat, Star, Hexagon, Blob, Orb, Alien) above every app. Whenever Ultron taps, swipes, scrolls, types, navigates or starts YouTube, the companion **glides to the exact coordinates** of the action, hops, pulses and shows a short action label. Drag it anywhere; double-tap toggles between the avatar and a **live task panel** (goal, running/completed steps, percentage bar); single-tap opens ULTRON. Choose *While working* or *Always* mode and the starting edge (left / right / top / bottom).
+- **Agent task progress panel** — every tool call now publishes a live plan step (start → done/failed) and the goal to a shared task bus; the overlay pill shows the goal, the last steps with ✓/!/… marks, a progress bar and `done/total · %`. The in-app companion also reacts to every live action.
+- **Smarter YouTube automation** — `play_youtube` now cleans spoken queries (*"play Tadipar song on YouTube"* → *Tadipar*), scrapes the top-ranked video id with zero API quota and deep-links straight into playback, falling back to opening search results and tapping the first video via accessibility. New `youtube_control` tool: play/pause, next, previous, stop, search, subscribe, fullscreen, skip ad and like.
+- **WhatsApp auto-send** — `send_whatsapp` gained an optional `auto_send` flag (off by default). When the Boss explicitly asks Ultron to send and Device Control is enabled, it opens the chat and taps WhatsApp's send button automatically; otherwise the message is only pre-filled for you to send.
+- **Procedural sound effects** — synthesized sci-fi earcons (no audio assets): ascending wake chime on wake-word detection, descending standby chime, task success and error cues. Toggle in CONFIG → APPEARANCE → Sound effects.
+- **Accessibility action events** — every tap, swipe, key and YouTube result click reports its screen coordinates so both the floating overlay and the in-app companion visibly follow along.
+- Everything from 1.4.0 — continuous offline Vosk wake engine, Voice Studio, screen share, themes, updater, memory vault — is still here.
+
+## What was new in 1.4.0
 
 - **Truly continuous always-on microphone (no more off/on flicker)** — the sentry now uses a new **offline Vosk wake engine** that keeps a single `AudioRecord` open the entire time always-on is enabled. Android's `SpeechRecognizer` (which ended after every silence and restarted, blinking the mic indicator) is now only a fallback while the one-time 41 MB offline model downloads. The sentry also no longer pauses when the app is open — it keeps listening in the foreground and background, re-arms silently after every task, restores itself after a reboot, and only turns off when you switch it off, tap **STOP** in its notification, or use the new **Quick Settings tile**. Added **mic sensitivity** slider, **battery-unrestricted** helper and auto-recovery.
 - **YouTube voice play — open, search, play** — new `play_youtube` tool + prompt protocol: *"Ultron, play Tadipar in YouTube"* opens the YouTube app, searches for *Tadipar*, waits for results and taps the first video to start playing (when Device Control is enabled). Falls back cleanly to search results if accessibility is off.
@@ -59,7 +69,7 @@ Built with **Kotlin + Jetpack Compose**, **Gemini or any OpenAI-compatible provi
 
 ---
 
-## The Arsenal — 28 on-device tools
+## The Arsenal — 29 on-device tools
 
 | Category | Tool | What it does |
 |----------|------|--------------|
@@ -76,8 +86,9 @@ Built with **Kotlin + Jetpack Compose**, **Gemini or any OpenAI-compatible provi
 | Automation | `open_url` | Opens an http(s) address in the default browser. |
 | Automation | `set_timer` | Exact `AlarmManager` countdown; fires a notification + toast with the label. |
 | Automation | `send_sms` | Opens the messaging app with a drafted SMS — **you** tap send. |
-| Automation | `send_whatsapp` | Opens WhatsApp (or the SMS fallback) with a chat to a number and the message pre-filled — **you** tap send. Ultron asks which number if none is known. |
-| Automation | `play_youtube` | Opens YouTube, searches for a song/video and (with Device Control enabled) taps the first result to play it. |
+| Automation | `send_whatsapp` | Opens WhatsApp (or the SMS fallback) with a chat to a number and the message pre-filled — **you** tap send, or set `auto_send=true` (with Device Control) when you explicitly ask Ultron to send it. Ultron asks which number if none is known. |
+| Automation | `play_youtube` | Cleans the query, scrapes the top video and deep-links straight into playback; falls back to YouTube search and (with Device Control) auto-taps the first result. |
+| Automation | `youtube_control` | Play/pause, next, previous, stop, search, subscribe, fullscreen, skip ad and like. |
 | Device | `device_action` | Accessibility actions: back, home, recents, notifications, quick settings, lock, tap text/id/coords, swipe, type, scroll. |
 | Recon | `read_screen` | Reads the visible text of the current screen via accessibility. |
 | Recon | `read_notifications` | Lists active notifications so Ultron can tell you what you missed. |
@@ -155,7 +166,7 @@ Release signing reads these repository secrets:
 | `ANDROID_KEY_PASSWORD` | key password |
 
 ```bash
-git tag v1.4.0 && git push origin v1.4.0
+git tag v1.5.0 && git push origin v1.5.0
 ```
 
 ---
@@ -189,7 +200,7 @@ android/app/src/main/java/ai/enternalrev/ultron/
 ├── ai/
 │   ├── GeminiClient.kt      # SSE streaming + function-calling loop (max 6 rounds), key test
 │   ├── SystemPrompt.kt      # Ultron persona + live context + Cerebro block + reply style
-│   └── UltronTools.kt       # 28 tool specs, JSON declarations, executors
+│   └── UltronTools.kt       # 29 tool specs, JSON declarations, executors
 ├── data/                    # SecretStore (Keystore AES-GCM, verified), Settings, ChatStore, MemoryStore (SQLite)
 ├── service/                 # AlwaysOnService, HeadlessAgent, ScreenShareService, DeviceAccessibilityService, UltronNotificationListener, UltronTileService, BootReceiver
 ├── timer/                   # AlarmScheduler + TimerReceiver

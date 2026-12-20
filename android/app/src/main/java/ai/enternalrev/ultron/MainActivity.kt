@@ -1,5 +1,6 @@
 package ai.enternalrev.ultron
 
+import ai.enternalrev.ultron.service.CompanionOverlayService
 import ai.enternalrev.ultron.ui.AppRoot
 import ai.enternalrev.ultron.util.UiBus
 import android.Manifest
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         vm.setAppForeground(true)
         vm.refreshSystemAccess()
+        CompanionOverlayService.sync(this)
     }
 
     override fun onStop() {
