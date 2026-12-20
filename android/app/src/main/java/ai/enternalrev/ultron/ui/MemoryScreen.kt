@@ -35,7 +35,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
@@ -46,17 +45,19 @@ fun MemoryScreen(
     vm: UltronViewModel,
     modifier: Modifier = Modifier,
 ) {
+    val hud = LocalHud.current
     LaunchedEffect(Unit) { vm.refreshMemories() }
 
     Column(modifier.fillMaxSize()) {
         Column(
-            Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 6.dp),
+            Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
         ) {
-            Text("CEREBRO", style = MaterialTheme.typography.titleLarge, color = Crimson)
+            Text("MEMORY", style = MaterialTheme.typography.titleLarge, color = hud.text)
+            Spacer(Modifier.height(2.dp))
             Text(
-                "NEURAL MEMORY VAULT · ${state.memories.size} ENTRIES",
+                "LOCAL VAULT  ·  ${state.memories.size} ENTRIES",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
+                color = hud.muted,
             )
         }
 
@@ -66,17 +67,17 @@ fun MemoryScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-            placeholder = { Text("Search memories…", color = TextMuted, fontSize = 13.sp) },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = TextMuted) },
+            placeholder = { Text("Search memories", color = hud.dim, fontSize = 13.sp) },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = hud.muted) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            textStyle = MaterialTheme.typography.bodyMedium.copy(color = TextPrimary),
+            shape = RoundedCornerShape(16.dp),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = hud.text),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Cyan,
-                unfocusedBorderColor = OutlineDark,
-                focusedContainerColor = Panel,
-                unfocusedContainerColor = Panel,
-                cursorColor = Cyan,
+                focusedBorderColor = hud.accent.copy(alpha = 0.7f),
+                unfocusedBorderColor = hud.line,
+                focusedContainerColor = hud.panel,
+                unfocusedContainerColor = hud.panel,
+                cursorColor = hud.accent,
             ),
         )
         Spacer(Modifier.height(8.dp))
@@ -88,30 +89,11 @@ fun MemoryScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(32.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.Psychology,
-                        contentDescription = null,
-                        tint = Crimson.copy(alpha = 0.75f),
-                        modifier = Modifier.size(44.dp),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        if (state.memoryQuery.isBlank()) "THE VAULT IS EMPTY" else "NO MATCHING MEMORIES",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Tell Ultron “Remember that …” and it will be stored here, then recalled in every future conversation.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                EmptyState(
+                    icon = Icons.Rounded.Psychology,
+                    title = if (state.memoryQuery.isBlank()) "No memories" else "No matches",
+                    subtitle = "Ask Ultron to remember a fact or preference. It will be stored here and recalled in future sessions.",
+                )
             }
         } else {
             LazyColumn(
@@ -122,7 +104,9 @@ fun MemoryScreen(
                     .weight(1f),
             ) {
                 items(state.memories, key = { it.id }) { item ->
-                    MemoryCard(item = item, onDelete = { vm.deleteMemory(item.id) })
+                    Box(Modifier.animateItem()) {
+                        MemoryCard(item = item, onDelete = { vm.deleteMemory(item.id) })
+                    }
                 }
             }
         }
@@ -131,46 +115,47 @@ fun MemoryScreen(
 
 @Composable
 private fun MemoryCard(item: MemoryItem, onDelete: () -> Unit) {
+    val hud = LocalHud.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Panel,
-        border = BorderStroke(1.dp, OutlineDark),
+        shape = RoundedCornerShape(16.dp),
+        color = hud.panel,
+        border = BorderStroke(1.dp, hud.line),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Crimson.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Crimson.copy(alpha = 0.5f)),
+                        color = hud.panel,
+                        border = BorderStroke(1.dp, hud.line),
                     ) {
                         Text(
                             item.category.uppercase(Locale.ROOT),
                             style = MaterialTheme.typography.labelSmall,
-                            color = Crimson,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            color = hud.muted,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "#${item.id}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted,
+                        color = hud.dim,
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(item.key, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Spacer(Modifier.height(8.dp))
+                Text(item.key, style = MaterialTheme.typography.titleMedium, color = hud.text)
                 Spacer(Modifier.height(4.dp))
-                Text(item.value, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-                Spacer(Modifier.height(6.dp))
+                Text(item.value, style = MaterialTheme.typography.bodySmall, color = hud.muted)
+                Spacer(Modifier.height(8.dp))
                 Text(
                     formatStamp(item.createdAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
+                    color = hud.dim,
                 )
             }
             IconButton(
@@ -180,7 +165,7 @@ private fun MemoryCard(item: MemoryItem, onDelete: () -> Unit) {
                 Icon(
                     Icons.Rounded.Delete,
                     contentDescription = "Delete memory ${item.id}",
-                    tint = TextMuted,
+                    tint = hud.dim,
                 )
             }
         }

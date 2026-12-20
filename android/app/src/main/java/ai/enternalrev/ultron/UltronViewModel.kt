@@ -11,6 +11,7 @@ import ai.enternalrev.ultron.data.SecretStore
 import ai.enternalrev.ultron.data.Settings
 import ai.enternalrev.ultron.data.SettingsRepository
 import ai.enternalrev.ultron.data.ToolEvent
+import ai.enternalrev.ultron.service.AlwaysOnService
 import ai.enternalrev.ultron.update.UpdateInfo
 import ai.enternalrev.ultron.update.Updater
 import ai.enternalrev.ultron.voice.SpeechController
@@ -32,13 +33,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import javax.net.ssl.SSLException
 
 data class UltronState(
     val settings: Settings = Settings(),
     val hasApiKey: Boolean = false,
+    val keyHint: String = "",
+    val uplinkStatus: String? = null,
+    val uplinkOk: Boolean? = null,
     val messages: List<ChatMessage> = emptyList(),
     val draft: String = "",
     val streamingText: String = "",
@@ -47,7 +55,7 @@ data class UltronState(
     val isListening: Boolean = false,
     val partialText: String = "",
     val hudMode: String = "IDLE",
-    val statusLine: String = "STANDING BY",
+    val statusLine: String = "STANDBY",
     val deviceLine: String = "SYNCING TELEMETRY…",
     val memories: List<MemoryItem> = emptyList(),
     val memoryQuery: String = "",
@@ -57,6 +65,8 @@ data class UltronState(
     val updateStatus: String? = null,
     val speaking: Boolean = false,
     val needNotificationPermission: Boolean = false,
+    val alwaysOnRunning: Boolean = false,
+    val dataStatus: String? = null,
 ) {
     val lastReply: ChatMessage? get() = messages.lastOrNull { it.role == "model" }
 }
@@ -75,7 +85,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UltronState())
     val state: StateFlow<UltronState> = _state
 
-    /** Read-only arsenal list for the Abilities screen. */
+    /** Read-only arsenal list for the Capabilities screen. */
     val toolSpecs = tools.specs
 
     private var nextId = System.currentTimeMillis()
@@ -87,9 +97,13 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         val settings = settingsRepo.load()
+        val storedKey = secrets.get(KEY_API)
         _state.value = UltronState(
             settings = settings,
-            hasApiKey = secrets.get(KEY_API).isNotBlank(),
+            hasApiKey = storedKey.isNotBlank(),
+            keyHint = secrets.masked(KEY_API),
+            uplinkStatus = if (storedKey.isNotBlank()) "KEY STORED  ·  NOT TESTED" else "NOT CONFIGURED",
+            uplinkOk = null,
             messages = chatStore.load(),
             memories = memoryStore.all(),
         )
@@ -97,14 +111,14 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         speech.onSpeakingChanged = { speaking ->
             _state.update { st ->
                 if (speaking) {
-                    st.copy(speaking = true, hudMode = "SPEAKING", statusLine = "VOICE CHASSIS ACTIVE")
+                    st.copy(speaking = true, hudMode = "SPEAKING", statusLine = "SPEAKING")
                 } else if (st.isBusy) {
                     st.copy(speaking = false)
                 } else {
                     st.copy(
                         speaking = false,
                         hudMode = if (st.isListening) "LISTENING" else "IDLE",
-                        statusLine = if (st.isListening) "AWAITING VOICE" else "STANDING BY",
+                        statusLine = if (st.isListening) "LISTENING" else "STANDBY",
                     )
                 }
             }
@@ -114,13 +128,13 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         listener.onState = { on ->
             _state.update { st ->
                 if (on) {
-                    st.copy(isListening = true, hudMode = "LISTENING", statusLine = "AWAITING VOICE")
+                    st.copy(isListening = true, hudMode = "LISTENING", statusLine = "LISTENING")
                 } else {
                     st.copy(
                         isListening = false,
                         partialText = "",
                         hudMode = if (st.hudMode == "LISTENING") "IDLE" else st.hudMode,
-                        statusLine = if (st.statusLine == "AWAITING VOICE") "STANDING BY" else st.statusLine,
+                        statusLine = if (st.statusLine == "LISTENING") "STANDBY" else st.statusLine,
                     )
                 }
             }
@@ -137,7 +151,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                     partialText = "",
                     error = msg,
                     hudMode = "IDLE",
-                    statusLine = "STANDING BY",
+                    statusLine = "STANDBY",
                 )
             }
         }
@@ -148,6 +162,19 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 delay(20_000)
                 refreshDeviceLine()
             }
+        }
+        viewModelScope.launch {
+            AlwaysOnService.running.collect { running ->
+                _state.update { st ->
+                    // If the service was stopped from its notification STOP action,
+                    // reload the persisted flag so CONFIG reflects reality.
+                    val synced = if (!running && st.settings.alwaysOn) settingsRepo.load() else st.settings
+                    st.copy(alwaysOnRunning = running, settings = synced)
+                }
+            }
+        }
+        if (settings.alwaysOn) {
+            runCatching { AlwaysOnService.start(app, settings.wakeWord, paused = true) }
         }
         if (settings.autoCheckUpdates) checkForUpdates(silent = true)
     }
@@ -166,9 +193,97 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             false
         }
         val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-        val batt = if (pct >= 0) "BATT $pct%${if (charging) " CHG" else ""}" else "BATT --"
+        val batt = if (pct >= 0) "BATTERY $pct%${if (charging) " · CHARGING" else ""}" else "BATTERY --"
         val line = "$batt  ·  $time  ·  ${Build.MODEL.uppercase(Locale.ROOT)}"
         _state.update { it.copy(deviceLine = line) }
+    }
+
+    private fun friendlyError(e: Throwable): String = when (e) {
+        is UnknownHostException -> "No internet connection."
+        is SocketTimeoutException -> "Request timed out."
+        is SSLException -> "Secure connection failed."
+        else -> e.message?.take(300) ?: e.javaClass.simpleName
+    }
+
+    // ── Uplink / API key ────────────────────────────────────────────────────
+
+    /** Encrypts, verifies and then live-tests the key against the selected model. */
+    fun saveAndTestApiKey(raw: String) {
+        val key = raw.trim()
+        if (key.isBlank()) {
+            _state.update { it.copy(error = "Enter a Gemini API key first.") }
+            return
+        }
+        val saved = secrets.save(KEY_API, key)
+        if (!saved) {
+            _state.update {
+                it.copy(
+                    hasApiKey = false,
+                    keyHint = "",
+                    uplinkOk = false,
+                    uplinkStatus = "FAILED  ·  KEY COULD NOT BE STORED",
+                    error = "The key could not be stored securely on this device. Please try again.",
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                hasApiKey = true,
+                keyHint = secrets.masked(KEY_API),
+                uplinkOk = null,
+                uplinkStatus = "TESTING UPLINK…",
+                error = null,
+            )
+        }
+        testUplink(key)
+    }
+
+    fun testUplink(overrideKey: String? = null) {
+        val key = (overrideKey ?: secrets.get(KEY_API)).trim()
+        if (key.isBlank()) {
+            _state.update {
+                it.copy(hasApiKey = false, keyHint = "", uplinkOk = false, uplinkStatus = "NOT CONFIGURED")
+            }
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(uplinkOk = null, uplinkStatus = "TESTING UPLINK…") }
+            val model = _state.value.settings.model
+            val res = withContext(Dispatchers.IO) {
+                runCatching { gemini.testKey(key, model) }
+            }
+            res.onSuccess {
+                _state.update { st ->
+                    st.copy(
+                        uplinkOk = true,
+                        uplinkStatus = "CONNECTED  ·  $model",
+                        hasApiKey = true,
+                        keyHint = secrets.masked(KEY_API),
+                        error = null,
+                    )
+                }
+            }.onFailure { e ->
+                _state.update { st ->
+                    st.copy(
+                        uplinkOk = false,
+                        uplinkStatus = "FAILED  ·  ${friendlyError(e)}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearApiKey() {
+        secrets.save(KEY_API, "")
+        _state.update {
+            it.copy(
+                hasApiKey = false,
+                keyHint = "",
+                uplinkOk = null,
+                uplinkStatus = "NOT CONFIGURED",
+            )
+        }
     }
 
     // ── Chat / agent turn ───────────────────────────────────────────────────
@@ -191,7 +306,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     draft = "",
-                    error = "Gemini uplink is not configured. Open SYSTEM → GEMINI UPLINK and paste an API key from aistudio.google.com/apikey.",
+                    error = "Gemini uplink is not configured. Open CONFIG → UPLINK and save an API key from aistudio.google.com/apikey.",
                 )
             }
             return
@@ -213,15 +328,15 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 streamingText = "",
                 liveTools = emptyList(),
                 hudMode = "THINKING",
-                statusLine = "COGNITION LINK ACTIVE",
+                statusLine = "PROCESSING",
                 error = null,
                 isListening = false,
                 partialText = "",
             )
         }
 
-        val history = current.messages.takeLast(HISTORY_TURNS)
-        autoListenArmed = fromVoice && current.settings.voiceReplies
+        val history = current.messages.takeLast(current.settings.historyLimit.coerceIn(6, 60))
+        autoListenArmed = fromVoice && current.settings.voiceReplies && current.settings.autoListen
 
         turnJob = viewModelScope.launch {
             val settings = _state.value.settings
@@ -232,6 +347,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 deviceLine = deviceLine,
                 memoryBlock = memoryStore.promptBlock(),
                 localTime = now,
+                replyStyle = settings.replyStyle,
             )
 
             val result = try {
@@ -269,7 +385,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                         cancelled = true,
                     )
                 } else {
-                    finishTurnWithError(e.message ?: e.javaClass.simpleName)
+                    finishTurnWithError(friendlyError(e))
                     return@launch
                 }
             }
@@ -287,7 +403,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun finishTurnWithError(message: String) {
         autoListenArmed = false
-        val msgs = _state.value.messages + ChatMessage(nextId++, "error", "LINK SEVERED // $message")
+        val msgs = _state.value.messages + ChatMessage(nextId++, "error", "LINK ERROR // $message")
         chatStore.save(msgs)
         _state.update {
             it.copy(
@@ -296,7 +412,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 streamingText = "",
                 liveTools = emptyList(),
                 hudMode = "IDLE",
-                statusLine = "STANDING BY",
+                statusLine = "STANDBY",
                 speaking = false,
                 error = message,
             )
@@ -314,7 +430,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 streamingText = "",
                 liveTools = emptyList(),
                 hudMode = "IDLE",
-                statusLine = if (cancelled) "TRANSMISSION HALTED" else "STANDING BY",
+                statusLine = if (cancelled) "STOPPED" else "STANDBY",
                 error = null,
             )
         }
@@ -340,7 +456,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                     isListening = false,
                     partialText = "",
                     hudMode = "IDLE",
-                    statusLine = "STANDING BY",
+                    statusLine = "STANDBY",
                 )
             }
         }
@@ -355,7 +471,8 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
     // ── Voice ───────────────────────────────────────────────────────────────
 
     private fun maybeAutoListen() {
-        if (autoListenArmed && !_state.value.isBusy && _state.value.settings.voiceReplies) {
+        val st = _state.value
+        if (autoListenArmed && !st.isBusy && st.settings.voiceReplies && st.settings.autoListen) {
             autoListenArmed = false
             beginListening()
         }
@@ -372,7 +489,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 error = null,
                 partialText = "",
                 hudMode = "LISTENING",
-                statusLine = "AWAITING VOICE",
+                statusLine = "LISTENING",
             )
         }
         listener.start(st.settings.speechLang)
@@ -387,9 +504,9 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 isListening = false,
                 partialText = "",
-                error = "Microphone permission was denied. Grant it in system settings to speak with Ultron, or type below.",
+                error = "Microphone permission is required for voice input.",
                 hudMode = "IDLE",
-                statusLine = "STANDING BY",
+                statusLine = "STANDBY",
             )
         }
     }
@@ -414,21 +531,50 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             userName = s.userName.trim().ifBlank { "Boss" },
             voiceWarp = s.voiceWarp.coerceIn(0f, 1f),
             temperature = s.temperature.coerceIn(0f, 2f),
+            wakeWord = s.wakeWord.trim().ifBlank { "ultron" }.take(20),
+            historyLimit = s.historyLimit.coerceIn(6, 60),
         )
         settingsRepo.save(clean)
         _state.update { it.copy(settings = clean) }
     }
 
-    fun saveApiKey(raw: String) {
-        val key = raw.trim()
-        if (key.isEmpty()) return
-        secrets.put(KEY_API, key)
-        _state.update { it.copy(hasApiKey = true, error = null) }
+    // ── Always-on sentry ────────────────────────────────────────────────────
+
+    fun setAlwaysOn(enabled: Boolean) {
+        val updated = _state.value.settings.copy(alwaysOn = enabled)
+        updateSettings(updated)
+        val app = getApplication<Application>()
+        if (enabled) {
+            maybeRequestNotificationPermission()
+            runCatching { AlwaysOnService.start(app, updated.wakeWord, paused = true) }
+                .onFailure { e ->
+                    val reverted = updated.copy(alwaysOn = false)
+                    settingsRepo.save(reverted)
+                    _state.update {
+                        it.copy(
+                            settings = reverted,
+                            error = "Could not start always-on sentry: ${e.message ?: "unknown error"}",
+                        )
+                    }
+                }
+        } else {
+            AlwaysOnService.stop(app)
+        }
     }
 
-    fun clearApiKey() {
-        secrets.put(KEY_API, "")
-        _state.update { it.copy(hasApiKey = false) }
+    fun updateWakeWord(word: String) {
+        val w = word.trim().ifBlank { "ultron" }.take(20)
+        val updated = _state.value.settings.copy(wakeWord = w)
+        updateSettings(updated)
+        if (updated.alwaysOn) {
+            runCatching {
+                AlwaysOnService.start(getApplication(), w, paused = true)
+            }
+        }
+    }
+
+    fun requestNotificationPermission() {
+        maybeRequestNotificationPermission()
     }
 
     // ── Cerebro memory vault ────────────────────────────────────────────────
@@ -449,6 +595,34 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         refreshMemories()
     }
 
+    fun deleteAllMemories() {
+        memoryStore.clear()
+        refreshMemories()
+        _state.update { it.copy(dataStatus = "All memories deleted.") }
+    }
+
+    fun memoriesExportText(): String {
+        val items = memoryStore.all(500)
+        if (items.isEmpty()) return ""
+        return buildString {
+            appendLine("ULTRON MEMORY VAULT")
+            appendLine("${items.size} entries")
+            appendLine()
+            items.forEach { m ->
+                appendLine("[${m.category}] ${m.key}: ${m.value}")
+            }
+        }.trim()
+    }
+
+    // ── Data tools ──────────────────────────────────────────────────────────
+
+    fun purgeCacheNow() {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) { tools.execute("purge_cache", JSONObject()) }
+            _state.update { it.copy(dataStatus = res.summary) }
+        }
+    }
+
     // ── Self-update ─────────────────────────────────────────────────────────
 
     fun checkForUpdates(silent: Boolean = false) {
@@ -462,13 +636,13 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(update = info, updateStatus = "UPDATE v${info.version} AVAILABLE") }
                 } else if (!silent) {
                     _state.update {
-                        it.copy(update = null, updateStatus = "ULTRON IS CURRENT · v${BuildConfig.VERSION_NAME}")
+                        it.copy(update = null, updateStatus = "UP TO DATE  ·  v${BuildConfig.VERSION_NAME}")
                     }
                 }
             }.onFailure { e ->
                 if (!silent) {
                     _state.update {
-                        it.copy(updateStatus = "UPDATE CHECK FAILED: ${e.message ?: "network error"}")
+                        it.copy(updateStatus = "UPDATE CHECK FAILED: ${friendlyError(e)}")
                     }
                 }
             }
@@ -493,7 +667,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             res.onSuccess { file ->
-                _state.update { it.copy(updateProgress = null, updateStatus = "HANDING APK TO INSTALLER…") }
+                _state.update { it.copy(updateProgress = null, updateStatus = "OPENING SYSTEM INSTALLER…") }
                 try {
                     updater.install(file)
                 } catch (e: Exception) {
@@ -501,7 +675,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }.onFailure { e ->
                 _state.update {
-                    it.copy(updateProgress = null, updateStatus = "DOWNLOAD FAILED: ${e.message ?: "network error"}")
+                    it.copy(updateProgress = null, updateStatus = "DOWNLOAD FAILED: ${friendlyError(e)}")
                 }
             }
         }
@@ -531,6 +705,5 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val KEY_API = "gemini_api_key"
-        private const val HISTORY_TURNS = 24
     }
 }

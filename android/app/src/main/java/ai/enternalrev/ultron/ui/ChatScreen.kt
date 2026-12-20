@@ -5,6 +5,16 @@ import ai.enternalrev.ultron.UltronViewModel
 import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.ToolEvent
 import ai.enternalrev.ultron.util.formatClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,9 +38,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -57,6 +66,7 @@ fun ChatScreen(
     onMic: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val hud = LocalHud.current
     val accent = modeColor(state.hudMode)
     var confirmClear by remember { mutableStateOf(false) }
 
@@ -64,15 +74,15 @@ fun ChatScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 2.dp),
+                .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("TRANSMISSION LOG", style = MaterialTheme.typography.titleLarge, color = Crimson)
+                Text("SESSION", style = MaterialTheme.typography.titleLarge, color = hud.text)
                 Text(
-                    "${state.messages.size} entries · ${state.settings.model}",
+                    "${state.messages.size} messages  ·  ${state.settings.model}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
+                    color = hud.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -82,7 +92,7 @@ fun ChatScreen(
                     onClick = { vm.stopEverything() },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("STOP", style = MaterialTheme.typography.labelMedium, color = Amber)
+                    Text("STOP", style = MaterialTheme.typography.labelMedium, color = hud.signal)
                 }
             }
             IconButton(
@@ -91,14 +101,20 @@ fun ChatScreen(
             ) {
                 Icon(
                     Icons.Rounded.DeleteSweep,
-                    contentDescription = "Clear transmission log",
-                    tint = if (state.messages.isEmpty()) OutlineDark else TextMuted,
+                    contentDescription = "Clear session",
+                    tint = if (state.messages.isEmpty()) hud.dim.copy(alpha = 0.5f) else hud.muted,
                 )
             }
         }
 
-        state.error?.let { err ->
-            InfoBanner(text = err, color = Amber, actionLabel = "DISMISS", onAction = { vm.clearError() })
+        AnimatedVisibility(
+            visible = state.error != null,
+            enter = fadeIn(tween(200)) + expandVertically(tween(200)),
+            exit = fadeOut(tween(150)) + shrinkVertically(tween(180)),
+        ) {
+            state.error?.let { err ->
+                InfoBanner(text = err, tone = hud.signal, actionLabel = "DISMISS", onAction = { vm.clearError() })
+            }
         }
 
         val items: List<Any> = buildList {
@@ -117,41 +133,28 @@ fun ChatScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(32.dp),
-                ) {
-                    Icon(
-                        Icons.Rounded.GraphicEq,
-                        contentDescription = null,
-                        tint = Crimson.copy(alpha = 0.75f),
-                        modifier = Modifier.size(42.dp),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text("NO TRANSMISSIONS YET", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Tap the mic or type a directive. Ultron commands ${vm.toolSpecs.size} instruments on this phone.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                        textAlign = TextAlign.Center,
-                    )
-                }
+                EmptyState(
+                    icon = Icons.Rounded.Forum,
+                    title = "No messages",
+                    subtitle = "Tap the microphone or type a command. ${vm.toolSpecs.size} on-device instruments are available.",
+                )
             }
         } else {
             LazyColumn(
                 state = listState,
                 reverseLayout = true,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
             ) {
                 items(items.size) { index ->
-                    when (val item = items[index]) {
-                        is ChatMessage -> MessageBubble(item)
-                        else -> LiveBubble(state.streamingText, state.liveTools, state.hudMode)
+                    Box(Modifier.animateItem()) {
+                        when (val item = items[index]) {
+                            is ChatMessage -> MessageBubble(item)
+                            else -> LiveBubble(state.streamingText, state.liveTools, state.hudMode)
+                        }
                     }
                 }
             }
@@ -160,26 +163,25 @@ fun ChatScreen(
         CommandBar(
             value = state.draft,
             onValueChange = { vm.onDraftChange(it) },
-            placeholder = "Type a directive…",
+            placeholder = "Type a command",
             isListening = state.isListening,
             partialText = state.partialText,
             isBusy = state.isBusy,
             onSend = { if (state.isBusy) vm.stopEverything() else vm.send() },
             onMic = onMic,
-            accent = accent,
         )
     }
 
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
-            containerColor = Panel,
-            title = { Text("ERASE LOG?", style = MaterialTheme.typography.titleMedium, color = TextPrimary) },
+            containerColor = hud.panel,
+            title = { Text("CLEAR SESSION?", style = MaterialTheme.typography.titleMedium, color = hud.text) },
             text = {
                 Text(
-                    "Every transmission on this phone will be forgotten. Cerebro memories stay untouched.",
+                    "All messages on this device will be removed. Stored memories are not affected.",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextMuted,
+                    color = hud.muted,
                 )
             },
             confirmButton = {
@@ -190,7 +192,7 @@ fun ChatScreen(
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("ERASE", color = Crimson, style = MaterialTheme.typography.labelMedium)
+                    Text("CLEAR", color = hud.signal, style = MaterialTheme.typography.labelMedium)
                 }
             },
             dismissButton = {
@@ -198,7 +200,7 @@ fun ChatScreen(
                     onClick = { confirmClear = false },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("CANCEL", color = TextMuted, style = MaterialTheme.typography.labelMedium)
+                    Text("CANCEL", color = hud.muted, style = MaterialTheme.typography.labelMedium)
                 }
             },
         )
@@ -207,12 +209,10 @@ fun ChatScreen(
 
 @Composable
 private fun MessageBubble(msg: ChatMessage) {
+    val hud = LocalHud.current
     val isUser = msg.role == "user"
     val isError = msg.role == "error"
-    val accent = when {
-        isError -> Amber
-        else -> Crimson
-    }
+    val accent = if (isError) hud.signal else if (isUser) hud.muted else hud.text
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
@@ -220,36 +220,36 @@ private fun MessageBubble(msg: ChatMessage) {
         if (!isUser) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
             ) {
                 Box(
                     Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(if (isError) Amber else Crimson),
+                        .background(accent),
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(7.dp))
                 Text(
-                    if (isError) "SYSTEM FAULT" else "ULTRON",
+                    if (isError) "SYSTEM" else "ULTRON",
                     style = MaterialTheme.typography.labelSmall,
                     color = accent,
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(formatClock(msg.time), style = MaterialTheme.typography.labelSmall, color = TextMuted)
+                Text(formatClock(msg.time), style = MaterialTheme.typography.labelSmall, color = hud.dim)
             }
         }
         Surface(
             shape = RoundedCornerShape(
-                topStart = 14.dp,
-                topEnd = 14.dp,
-                bottomStart = if (isUser) 14.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 14.dp,
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = if (isUser) 16.dp else 4.dp,
+                bottomEnd = if (isUser) 4.dp else 16.dp,
             ),
-            color = if (isUser) PanelHi else Panel,
-            border = BorderStroke(1.dp, if (isUser) OutlineDark else accent.copy(alpha = 0.35f)),
-            modifier = Modifier.widthIn(max = 328.dp),
+            color = if (isUser) hud.panelHi else hud.panel,
+            border = BorderStroke(1.dp, if (isUser) hud.line else hud.line.copy(alpha = 0.8f)),
+            modifier = Modifier.widthIn(max = 330.dp),
         ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
                 msg.tools.forEach { ev ->
                     ToolEventCard(ev)
                     Spacer(Modifier.height(6.dp))
@@ -259,7 +259,7 @@ private fun MessageBubble(msg: ChatMessage) {
                         Text(
                             msg.text,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (isError) Amber else TextPrimary,
+                            color = if (isError) hud.signal else hud.text,
                         )
                     }
                 }
@@ -269,8 +269,8 @@ private fun MessageBubble(msg: ChatMessage) {
             Text(
                 formatClock(msg.time),
                 style = MaterialTheme.typography.labelSmall,
-                color = TextMuted,
-                modifier = Modifier.padding(top = 3.dp, end = 4.dp),
+                color = hud.dim,
+                modifier = Modifier.padding(top = 4.dp, end = 4.dp),
             )
         }
     }
@@ -278,6 +278,7 @@ private fun MessageBubble(msg: ChatMessage) {
 
 @Composable
 private fun LiveBubble(streamingText: String, tools: List<ToolEvent>, mode: String) {
+    val hud = LocalHud.current
     val accent = modeColor(mode)
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -285,23 +286,19 @@ private fun LiveBubble(streamingText: String, tools: List<ToolEvent>, mode: Stri
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp),
         ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(12.dp),
-                color = accent,
-                strokeWidth = 1.5.dp,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("ULTRON // $mode", style = MaterialTheme.typography.labelSmall, color = accent)
+            PulsingDot(accent, active = true, size = 6)
+            Spacer(Modifier.width(7.dp))
+            Text("ULTRON  //  ${modeLabel(mode)}", style = MaterialTheme.typography.labelSmall, color = accent)
         }
         Surface(
-            shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 4.dp, bottomEnd = 14.dp),
-            color = Panel,
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
-            modifier = Modifier.widthIn(max = 328.dp),
+            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp),
+            color = hud.panel,
+            border = BorderStroke(1.dp, hud.line),
+            modifier = Modifier.widthIn(max = 330.dp),
         ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
                 tools.forEach { ev ->
                     ToolEventCard(ev)
                     Spacer(Modifier.height(6.dp))
@@ -310,12 +307,42 @@ private fun LiveBubble(streamingText: String, tools: List<ToolEvent>, mode: Stri
                     Text(
                         streamingText + "▍",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary,
+                        color = hud.text,
                     )
                 } else if (tools.isEmpty()) {
-                    Text("Decrypting directive…", style = MaterialTheme.typography.bodyMedium, color = TextMuted)
+                    TypingDots()
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TypingDots() {
+    val hud = LocalHud.current
+    val transition = rememberInfiniteTransition(label = "typing")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.height(20.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        for (i in 0 until 3) {
+            val alpha by transition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 520, delayMillis = i * 140),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "typing-dot-$i",
+            )
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .graphicsLayer { this.alpha = alpha }
+                    .clip(CircleShape)
+                    .background(hud.muted),
+            )
         }
     }
 }

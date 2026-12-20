@@ -49,7 +49,7 @@ class GeminiClient(
         modeFor: (String) -> String,
     ): TurnResult {
         if (apiKey.isBlank()) {
-            throw IOException("No Gemini API key is set. Open SYSTEM → GEMINI UPLINK and paste a key from aistudio.google.com/apikey.")
+            throw IOException("No Gemini API key is set. Open CONFIG → UPLINK and paste a key from aistudio.google.com/apikey.")
         }
         val model = settings.model.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
         val contents = JSONArray()
@@ -65,7 +65,7 @@ class GeminiClient(
         }
         contents.put(content("user", JSONArray().put(JSONObject().put("text", userText))))
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse&key=$apiKey"
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse"
         val text = StringBuilder()
         val events = mutableListOf<ToolEvent>()
         var rounds = 0
@@ -91,6 +91,7 @@ class GeminiClient(
             val request = Request.Builder()
                 .url(url)
                 .header("Content-Type", "application/json")
+                .header("x-goog-api-key", apiKey)
                 .post(body.toString().toRequestBody(jsonType))
                 .build()
 
@@ -180,6 +181,40 @@ class GeminiClient(
         return TurnResult(text.toString().trim(), events)
     }
 
+    /**
+     * Validates a key and model with one tiny non-streaming request.
+     * Returns the model's reply on success and throws a readable error otherwise.
+     */
+    fun testKey(apiKey: String, model: String): String {
+        if (apiKey.isBlank()) throw IOException("No API key was provided.")
+        val m = model.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
+        val body = JSONObject()
+            .put(
+                "contents",
+                JSONArray().put(content("user", JSONArray().put(JSONObject().put("text", "Reply with OK.")))),
+            )
+            .put("generationConfig", JSONObject().put("maxOutputTokens", 8).put("temperature", 0.0))
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
+            .header("Content-Type", "application/json")
+            .header("x-goog-api-key", apiKey)
+            .post(body.toString().toRequestBody(jsonType))
+            .build()
+        http.newCall(request).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw httpError(resp.code, raw)
+            val text = try {
+                JSONObject(raw)
+                    .optJSONArray("candidates")?.optJSONObject(0)
+                    ?.optJSONObject("content")?.optJSONArray("parts")?.optJSONObject(0)
+                    ?.optString("text").orEmpty()
+            } catch (_: Exception) {
+                ""
+            }
+            return text.ifBlank { "OK" }
+        }
+    }
+
     private fun content(role: String, parts: JSONArray): JSONObject =
         JSONObject().put("role", role).put("parts", parts)
 
@@ -197,7 +232,7 @@ class GeminiClient(
         val hint = when (code) {
             400 -> " (check the model name and API key)"
             401, 403 -> " (the API key was rejected)"
-            404 -> " (model not found — pick another in SYSTEM)"
+            404 -> " (model not found — pick another in CONFIG → UPLINK)"
             429 -> " (rate limit or quota reached — wait a moment)"
             503 -> " (Gemini is busy — try again)"
             else -> ""

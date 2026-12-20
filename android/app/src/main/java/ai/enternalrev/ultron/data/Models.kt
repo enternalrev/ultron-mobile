@@ -10,6 +10,19 @@ data class Settings(
     val reducedMotion: Boolean = false,
     val autoCheckUpdates: Boolean = true,
     val temperature: Float = 0.85f,
+    /** "mono" (default, minimalist monochrome) or "crimson" (classic Ultron HUD). */
+    val theme: String = "mono",
+    /** Always-on wake-word sentry (foreground microphone service). */
+    val alwaysOn: Boolean = false,
+    val wakeWord: String = "ultron",
+    /** Re-open the microphone automatically after a voice-initiated reply. */
+    val autoListen: Boolean = true,
+    val haptics: Boolean = true,
+    val keepScreenOn: Boolean = false,
+    /** "concise" | "balanced" | "detailed" — controls reply length in the prompt. */
+    val replyStyle: String = "balanced",
+    /** Number of previous messages sent to the model as context. */
+    val historyLimit: Int = 24,
 )
 
 val GEMINI_MODELS = listOf(
@@ -24,6 +37,17 @@ val SPEECH_LANGS = listOf(
     "en-IN" to "EN-IN",
     "en-US" to "EN-US",
     "hi-IN" to "HI-IN",
+)
+
+val THEMES = listOf(
+    "mono" to "MONO",
+    "crimson" to "CRIMSON",
+)
+
+val REPLY_STYLES = listOf(
+    "concise" to "CONCISE",
+    "balanced" to "BALANCED",
+    "detailed" to "DETAILED",
 )
 
 data class ToolEvent(

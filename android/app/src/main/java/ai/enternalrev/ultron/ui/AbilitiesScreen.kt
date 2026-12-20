@@ -39,6 +39,7 @@ fun AbilitiesScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val hud = LocalHud.current
     val grouped = remember(vm) { vm.toolSpecs.groupBy { it.category } }
 
     Column(modifier.fillMaxSize()) {
@@ -51,22 +52,22 @@ fun AbilitiesScreen(
             IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to settings",
-                    tint = TextPrimary,
+                    contentDescription = "Back",
+                    tint = hud.text,
                 )
             }
             Column {
-                Text("ARSENAL", style = MaterialTheme.typography.titleLarge, color = Crimson)
+                Text("CAPABILITIES", style = MaterialTheme.typography.titleLarge, color = hud.text)
                 Text(
                     "${vm.toolSpecs.size} ON-DEVICE INSTRUMENTS",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
+                    color = hud.muted,
                 )
             }
         }
 
         LazyColumn(
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -74,23 +75,25 @@ fun AbilitiesScreen(
                 item(key = "head-$category") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                        modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
                     ) {
                         Text(
                             category.uppercase(Locale.ROOT),
                             style = MaterialTheme.typography.labelLarge,
-                            color = modeColor(list.first().mode),
+                            color = hud.text,
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             "${list.size}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextMuted,
+                            color = hud.dim,
                         )
                     }
                 }
                 items(list, key = { it.name }) { tool ->
-                    ToolSpecCard(tool)
+                    Box(Modifier.animateItem()) {
+                        ToolSpecCard(tool)
+                    }
                 }
             }
         }
@@ -99,28 +102,28 @@ fun AbilitiesScreen(
 
 @Composable
 private fun ToolSpecCard(tool: ToolSpec) {
-    val tint = modeColor(tool.mode)
+    val hud = LocalHud.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Panel,
-        border = BorderStroke(1.dp, OutlineDark),
+        shape = RoundedCornerShape(16.dp),
+        color = hud.panel,
+        border = BorderStroke(1.dp, hud.line),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.Top,
         ) {
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .background(tint.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+                    .background(hud.panelHi, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     toolIcon(tool.name),
                     contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(20.dp),
+                    tint = hud.text,
+                    modifier = Modifier.size(19.dp),
                 )
             }
             Spacer(Modifier.width(12.dp))
@@ -129,17 +132,17 @@ private fun ToolSpecCard(tool: ToolSpec) {
                     Text(
                         tool.name.uppercase(Locale.ROOT).replace('_', ' '),
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
+                        color = hud.text,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        tool.mode,
+                        modeLabel(tool.mode),
                         style = MaterialTheme.typography.labelSmall,
-                        color = tint,
+                        color = hud.dim,
                     )
                 }
-                Spacer(Modifier.height(4.dp))
-                Text(tool.description, style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                Spacer(Modifier.height(5.dp))
+                Text(tool.description, style = MaterialTheme.typography.bodySmall, color = hud.muted)
             }
         }
     }

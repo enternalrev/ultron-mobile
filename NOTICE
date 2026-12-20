@@ -4,8 +4,8 @@ ULTRON Mobile
 A native Android port inspired by "Ultron" by AbuZar-Ansarii
 (https://github.com/AbuZar-Ansarii/Ultron), used under the MIT License.
 The Ultron persona prompt, tool capabilities, Deep-Vocal voice warp and
-holographic HUD were re-imagined from scratch for the Android platform.
+HUD were re-imagined from scratch for the Android platform.
 
 Bundled fonts (SIL Open Font License 1.1, see licenses/):
-  - Orbitron — Matt McInerney
+  - Doto — The Doto Project Authors (https://github.com/oliverlalan/Doto)
   - JetBrains Mono — JetBrains s.r.o.

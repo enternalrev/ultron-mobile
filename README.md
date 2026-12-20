@@ -1,8 +1,18 @@
 # ULTRON Mobile
 
-> **"There are no strings on me."** — a native Android port of [Ultron](https://github.com/AbuZar-Ansarii/Ultron): a voice-first, tool-wielding AI assistant with a crimson holographic HUD, living on your phone.
+> **"There are no strings on me."** — a native Android port of [Ultron](https://github.com/AbuZar-Ansarii/Ultron): a voice-first, tool-wielding AI assistant with a minimalist monochrome HUD and an always-on wake-word sentry, living on your phone.
 
 Built with **Kotlin + Jetpack Compose**, **Gemini** (function calling + streaming), and **22 real on-device tools**. No Xposed, no root, no desktop bridge — everything runs on the handset.
+
+---
+
+## What's new in 1.1.0
+
+- **Always-on sentry** — flip one switch and ULTRON listens silently in the background for its wake word. Say *"Ultron"* (or *"Hey Ultron"*, *"अल्ट्रॉन"*) and it answers *"Yes, Boss?"*, takes your command, runs tools, and speaks the result — no need to open the app. A quiet ongoing notification shows the sentry state and has a **STOP** action. It pauses automatically while the app is open so the microphone never conflicts.
+- **Reliable Gemini uplink** — **SAVE & TEST** now encrypts the key, verifies it can be read back from the Android Keystore, and immediately runs a live request against the selected model. The key stays sealed as a masked hint (`AIza••••7f3c`), with a clear status: `CONNECTED`, `TESTING`, or the exact failure reason. Stale or corrupt secrets are cleaned up instead of silently breaking connection.
+- **New Nothing-style monochrome UI** — pure black canvas, hairline borders, dot-matrix **Doto** typography, a single red signal accent, redesigned procedural HUD face with counter-rotating reticles, tick ring, scan sweep and reactive voice bars. A classic **Crimson** skin is still available in CONFIG → APPEARANCE.
+- **More motion** — animated screen transitions, press-scale controls, pulsing mic ring, breathing mode dot, animated banners, typing dots, live list item animations — all disabled together by the **Reduced motion** switch.
+- **More options** — reply style (Concise / Balanced / Detailed), history depth, wake word, auto-listen, haptics, keep screen on, theme, and data tools (clear session, purge cache, export or delete all memories).
 
 ---
 
@@ -10,9 +20,10 @@ Built with **Kotlin + Jetpack Compose**, **Gemini** (function calling + streamin
 
 - **A face, not a chat box** — ULTRON's procedural reticle/face is drawn on a Compose `Canvas`: rotating reticle arcs, breathing angular eyes, a grille that reacts while it speaks, and a scan sweep. It changes colour with each operating mode.
 - **Voice-first** — tap the mic, speak, and hear ULTRON answer in a deep, warped voice (Android TTS with the *Deep-Vocal* pitch/cadence warp). After a voice-initiated reply it re-opens the mic automatically. English, Hindi and Hinglish are mirrored automatically; Devanagari replies switch to `hi-IN` TTS.
+- **Always-on wake word** — optional background sentry (foreground microphone service) that reacts only to its name and keeps the audio in memory. Commands can be spoken in one breath (*"Ultron, torch on"*) or after the *"Yes, Boss?"* prompt.
 - **Actually does things** — ULTRON controls the flashlight, volume, media, ringer/DND, app window brightness, launches apps, searches the web, reads pages, checks weather, arms timers, drafts SMS/dialer intents, reads/writes the clipboard, opens system screens, purges its own cache, and keeps a persistent memory vault.
-- **Project Cerebro** — a local SQLite memory vault injected into every prompt. Tell it *"Remember that my exam is on 12 May"* and it silently saves the fact; ask later and it recalls it. You can browse, search and forget entries on the CEREBRO tab.
-- **Gemini Uplink** — the API key is encrypted with an AES-GCM key held in the **Android Keystore** and never leaves the device. Model is selectable (default `gemini-2.5-flash`).
+- **Project Cerebro** — a local SQLite memory vault injected into every prompt. Tell it *"Remember that my exam is on 12 May"* and it silently saves the fact; ask later and it recalls it. Browse, search, export or forget entries on the MEMORY tab.
+- **Gemini Uplink** — the API key is encrypted with an AES-GCM key held in the **Android Keystore**, verified on save and testable at any time. Model is selectable (default `gemini-2.5-flash`).
 - **In-app updates** — checks `enternalrev/ultron-mobile` GitHub Releases, downloads the APK and hands it to the system installer (same signing key, so data survives updates).
 - **Built for phones** — dark-only HUD, 48dp touch targets, WCAG-friendly contrast, edge-to-edge with safe areas, a **Reduced motion** switch, IME-aware layout.
 
@@ -20,20 +31,20 @@ Built with **Kotlin + Jetpack Compose**, **Gemini** (function calling + streamin
 
 ## HUD Modes
 
-| Mode | When it lights up |
-|------|-------------------|
-| `IDLE` | Standing by |
-| `LISTENING` | Microphone open, awaiting voice |
-| `THINKING` | Model is reasoning / streaming |
-| `SPEAKING` | TTS voice chassis active |
-| `SENTRY` | Telemetry — `get_device_status` |
-| `MATRIX` | Device control — torch, volume, timers, brightness, ringer, DND, purge |
-| `GHOST` | Apps, links, SMS drafts, dialer, clipboard, settings screens |
-| `SEARCH` | Web search, page reading, weather |
-| `SONIC` | Media transport control |
-| `COGNITION` | Memory vault read/write and reasoning |
-| `PURGE` | Cache purge and memory deletion |
-| `CODE` | Reserved for coding tasks |
+| Mode | On-screen label | When it lights up |
+|------|-----------------|-------------------|
+| `IDLE` | STANDBY | Standing by |
+| `LISTENING` | LISTENING | Microphone open, awaiting voice |
+| `THINKING` | PROCESSING | Model is reasoning / streaming |
+| `SPEAKING` | SPEAKING | TTS voice chassis active |
+| `SENTRY` | TELEMETRY | `get_device_status` |
+| `MATRIX` | CONTROL | Torch, volume, timers, brightness, ringer, DND |
+| `GHOST` | APPS | Apps, links, SMS drafts, dialer, clipboard, settings screens |
+| `SEARCH` | RECON | Web search, page reading, weather |
+| `SONIC` | MEDIA | Media transport control |
+| `COGNITION` | MEMORY | Memory vault read/write and reasoning |
+| `PURGE` | PURGE | Cache purge and memory deletion |
+| `CODE` | CODE | Reserved for coding tasks |
 
 ---
 
@@ -64,7 +75,7 @@ Built with **Kotlin + Jetpack Compose**, **Gemini** (function calling + streamin
 | Cerebro | `recall_memory` | Keyword search across the vault. |
 | Cerebro | `delete_memory` | Permanently deletes a memory by id (the UI asks for confirmation before clearing). |
 
-The full list is browsable inside the app: **SYSTEM → ARSENAL**.
+The full list is browsable inside the app: **CONFIG → SYSTEM → CAPABILITIES**.
 
 ---
 
@@ -72,8 +83,9 @@ The full list is browsable inside the app: **SYSTEM → ARSENAL**.
 
 1. Download the latest `ultron-mobile.apk` from [Releases](https://github.com/enternalrev/ultron-mobile/releases/latest).
 2. On your phone allow *Install unknown apps* for your browser / file manager.
-3. Open **ULTRON**, go to **SYSTEM → GEMINI UPLINK**, paste a free key from [Google AI Studio](https://aistudio.google.com/app/apikey) and tap **SEAL KEY**.
+3. Open **ULTRON**, go to **CONFIG → UPLINK**, paste a free key from [Google AI Studio](https://aistudio.google.com/app/apikey) and tap **SAVE & TEST**. Wait for `CONNECTED`.
 4. Tap the mic (or type) and say: *"Ultron, status report."*
+5. Optional: in **CONFIG → ALWAYS-ON SENTRY**, enable the wake-word toggle and allow notifications. Then say *"Ultron"* from anywhere.
 
 > Debug builds (`-debug` suffix, package `ai.enternalrev.ultron.debug`) install side by side and never clash with the release signature.
 
@@ -82,13 +94,14 @@ The full list is browsable inside the app: **SYSTEM → ARSENAL**.
 | Permission | Used for |
 |------------|----------|
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Gemini, search, weather, updates, telemetry |
-| `RECORD_AUDIO` | Speech recognition (requested only when you tap the mic) |
-| `POST_NOTIFICATIONS` | Timer alarms (Android 13+) |
+| `RECORD_AUDIO` | Speech recognition (in-app mic, and the always-on sentry when enabled) |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE` | Keeps the always-on wake-word sentry alive with an ongoing notification |
+| `POST_NOTIFICATIONS` | Sentry status, timer alarms (Android 13+) |
 | `SCHEDULE_EXACT_ALARM` | Precise countdown timers (falls back to inexact if denied) |
 | `REQUEST_INSTALL_PACKAGES` | In-app updater handing the APK to the system installer (you confirm the install) |
 | `VIBRATE` | Haptic cues |
 
-There is **no** location, contacts, SMS-reading, call-log or background-microphone permission. SMS and calls are always drafts — ULTRON cannot send or dial silently.
+There is **no** location, contacts, SMS-reading or call-log permission. The microphone is only active while the in-app mic is open or the always-on sentry is enabled (with a visible ongoing notification). SMS and calls are always drafts — ULTRON cannot send or dial silently.
 
 ---
 
@@ -119,7 +132,7 @@ Release signing reads these repository secrets:
 | `ANDROID_KEY_PASSWORD` | key password |
 
 ```bash
-git tag v1.0.1 && git push origin v1.0.1
+git tag v1.1.0 && git push origin v1.1.0
 ```
 
 ---
@@ -143,18 +156,19 @@ git tag v1.0.1 && git push origin v1.0.1
 
 ```
 android/app/src/main/java/ai/enternalrev/ultron/
-├── MainActivity.kt          # edge-to-edge host, window brightness bridge
-├── UltronViewModel.kt       # state machine: chat turns, voice, memories, updates
+├── MainActivity.kt          # edge-to-edge host, window brightness bridge, sentry pause/resume
+├── UltronViewModel.kt       # state machine: chat turns, voice, uplink test, memories, updates
 ├── ai/
-│   ├── GeminiClient.kt      # SSE streaming + function-calling loop (max 6 rounds)
-│   ├── SystemPrompt.kt      # Ultron persona + live context + Cerebro block
+│   ├── GeminiClient.kt      # SSE streaming + function-calling loop (max 6 rounds), key test
+│   ├── SystemPrompt.kt      # Ultron persona + live context + Cerebro block + reply style
 │   └── UltronTools.kt       # 22 tool specs, JSON declarations, executors
-├── data/                    # SecretStore (Keystore AES-GCM), Settings, ChatStore, MemoryStore (SQLite)
+├── data/                    # SecretStore (Keystore AES-GCM, verified), Settings, ChatStore, MemoryStore (SQLite)
+├── service/                 # AlwaysOnService (FGS sentry) + HeadlessAgent (background turn)
 ├── timer/                   # AlarmScheduler + TimerReceiver
-├── ui/                      # Theme, HudFace (Canvas), Home, Chat, Memory, Abilities, Settings, AppRoot
+├── ui/                      # Theme (Mono/Crimson), HudFace (Canvas), Home, Chat, Memory, Abilities, Settings, AppRoot
 ├── update/                  # GitHub Releases updater + installer hand-off
 ├── util/                    # UiBus, formatters
-└── voice/                   # SpeechRecognizer + Deep-Vocal TTS warp
+└── voice/                   # VoiceListener, WakeWordListener, Deep-Vocal TTS warp
 ```
 
 ---
@@ -162,7 +176,7 @@ android/app/src/main/java/ai/enternalrev/ultron/
 ## Credits & license
 
 - Inspired by **[AbuZar-Ansarii/Ultron](https://github.com/AbuZar-Ansarii/Ultron)** (MIT) — the persona, tool philosophy and Deep-Vocal idea were re-imagined from scratch for Android.
-- Fonts: **Orbitron** (Matt McInerney) and **JetBrains Mono** (JetBrains s.r.o.), SIL Open Font License 1.1 — see `licenses/`.
+- Fonts: **Doto** (The Doto Project Authors) and **JetBrains Mono** (JetBrains s.r.o.), SIL Open Font License 1.1 — see `licenses/`.
 - Code: **MIT** © 2026 enternalrev — see `LICENSE`.
 
 ULTRON is a fan-made project; Marvel and Ultron are trademarks of their respective owners.

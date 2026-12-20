@@ -1,7 +1,7 @@
 package ai.enternalrev.ultron
 
+import ai.enternalrev.ultron.service.AlwaysOnService
 import ai.enternalrev.ultron.ui.AppRoot
-import ai.enternalrev.ultron.ui.UltronTheme
 import ai.enternalrev.ultron.util.UiBus
 import android.graphics.Color
 import android.os.Bundle
@@ -11,10 +11,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -39,12 +35,26 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            UltronTheme {
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = MaterialTheme.colorScheme.background,
-                ) {
-                    AppRoot(vm)
+            AppRoot(vm)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // The in-app microphone and the always-on sentry never compete for audio.
+        val s = vm.state.value.settings
+        if (s.alwaysOn) runCatching { AlwaysOnService.pause(this) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val s = vm.state.value.settings
+        if (s.alwaysOn) {
+            runCatching {
+                if (AlwaysOnService.running.value) {
+                    AlwaysOnService.resume(this)
+                } else {
+                    AlwaysOnService.start(this, s.wakeWord, paused = false)
                 }
             }
         }
