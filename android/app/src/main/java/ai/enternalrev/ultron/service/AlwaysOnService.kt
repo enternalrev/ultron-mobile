@@ -77,7 +77,7 @@ class AlwaysOnService : Service() {
                     ?: settings.wakeWord
                 appForeground = intent?.getBooleanExtra(EXTRA_PAUSED, false) ?: false
                 startForegroundCompat(if (appForeground) "PAUSED — APP IN FOREGROUND" else "STARTING SENTRY…")
-                running.value = true
+                _running.value = true
                 // Always arm the listener first; pausing afterwards keeps resume() working.
                 wake.start(WakeWordListener.wordsFor(wakeWord))
                 if (appForeground) {
@@ -140,7 +140,7 @@ class AlwaysOnService : Service() {
         } catch (_: Exception) {
         }
         agent = null
-        running.value = false
+        _running.value = false
         try {
             val repo = SettingsRepository(this)
             val s = repo.load()
@@ -154,7 +154,7 @@ class AlwaysOnService : Service() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
-        running.value = false
+        _running.value = false
         try {
             wake.stop()
         } catch (_: Exception) {
