@@ -50,8 +50,12 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.ScreenShare
@@ -106,6 +110,10 @@ fun toolIcon(name: String): ImageVector = when (name) {
     "send_sms" -> Icons.Rounded.Sms
     "send_whatsapp" -> Icons.Rounded.Chat
     "see_screen" -> Icons.Rounded.ScreenShare
+    "play_youtube" -> Icons.Rounded.PlayCircle
+    "device_action" -> Icons.Rounded.TouchApp
+    "read_screen" -> Icons.Rounded.Article
+    "read_notifications" -> Icons.Rounded.Notifications
     "open_dialer" -> Icons.Rounded.Call
     "open_system_screen" -> Icons.Rounded.Settings
     "clipboard" -> Icons.Rounded.ContentCopy

@@ -19,13 +19,17 @@ import ai.enternalrev.ultron.data.THEME_IDS
 import ai.enternalrev.ultron.data.ToolEvent
 import ai.enternalrev.ultron.data.VOICE_PROFILE_IDS
 import ai.enternalrev.ultron.service.AlwaysOnService
+import ai.enternalrev.ultron.service.DeviceAccessibilityService
 import ai.enternalrev.ultron.service.ScreenShare
 import ai.enternalrev.ultron.service.ScreenShareService
+import ai.enternalrev.ultron.service.UltronNotificationListener
 import ai.enternalrev.ultron.update.UpdateInfo
 import ai.enternalrev.ultron.update.Updater
 import ai.enternalrev.ultron.voice.SpeechController
 import ai.enternalrev.ultron.voice.VoiceListener
 import ai.enternalrev.ultron.voice.Voices
+import ai.enternalrev.ultron.voice.WakeModelManager
+import ai.enternalrev.ultron.voice.WakeModelState
 import android.Manifest
 import android.app.Application
 import android.content.Context
@@ -33,6 +37,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +96,12 @@ data class UltronState(
     val ttsEngines: List<Pair<String, String>> = emptyList(),
     val ttsVoices: List<Pair<String, String>> = emptyList(),
     val loadingVoices: Boolean = false,
+    val wakeModelReady: Boolean = false,
+    val wakeModelStatus: String = "MISSING",
+    val wakeModelProgress: Float? = null,
+    val accessibilityEnabled: Boolean = false,
+    val notificationAccessEnabled: Boolean = false,
+    val batteryUnrestricted: Boolean = false,
 ) {
     val lastReply: ChatMessage? get() = messages.lastOrNull { it.role == "model" }
 
@@ -139,6 +150,9 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile
     private var appInForeground = true
 
+    /** True while the always-on sentry was paused so the in-app mic could record. */
+    private var sentryPausedForMic = false
+
     init {
         val settings = settingsRepo.load()
         // Persist any migration (for example retired Gemini models or normalised defaults).
@@ -175,6 +189,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
+            syncSentrySuppression()
             if (!speaking) maybeAutoListen()
         }
 
@@ -191,10 +206,15 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
+            syncSentrySuppression()
         }
         listener.onPartial = { text -> _state.update { it.copy(partialText = text) } }
         listener.onResult = { text ->
-            if (text.isNotBlank()) send(text, fromVoice = true)
+            if (text.isNotBlank()) {
+                send(text, fromVoice = true)
+            } else {
+                releaseSentryMic()
+            }
         }
         listener.onError = { msg ->
             autoListenArmed = false
@@ -207,6 +227,8 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                     statusLine = "STANDBY",
                 )
             }
+            releaseSentryMic()
+            syncSentrySuppression()
         }
 
         refreshDeviceLine()
@@ -214,6 +236,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             while (isActive) {
                 delay(20_000)
                 refreshDeviceLine()
+                refreshSystemAccess()
             }
         }
         viewModelScope.launch {
@@ -227,11 +250,11 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                     // case bring it straight back: it stays on until the Boss turns it off.
                     val persisted = settingsRepo.load()
                     if (persisted.alwaysOn) {
-                        runCatching { AlwaysOnService.start(app, persisted.wakeWord, paused = appInForeground) }
+                        runCatching { AlwaysOnService.start(app, persisted.wakeWord) }
                     }
                 }
                 _state.update { st ->
-                    val synced = if (!running) settingsRepo.load() else st.settings
+                    val synced = settingsRepo.load()
                     st.copy(alwaysOnRunning = running, settings = synced)
                 }
             }
@@ -255,12 +278,61 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 if (status != null) _state.update { it.copy(screenShareStatus = status) }
             }
         }
+        viewModelScope.launch {
+            WakeModelManager.state.collect { st ->
+                _state.update {
+                    it.copy(
+                        wakeModelReady = st is WakeModelState.Ready,
+                        wakeModelStatus = when (st) {
+                            is WakeModelState.Missing -> "MISSING"
+                            is WakeModelState.Downloading -> "DOWNLOADING"
+                            is WakeModelState.Ready -> "READY"
+                            is WakeModelState.Failed -> "FAILED"
+                        },
+                        wakeModelProgress = when (st) {
+                            is WakeModelState.Downloading -> st.progress
+                            else -> null
+                        },
+                    )
+                }
+            }
+        }
+        WakeModelManager.refresh(app)
         refreshTtsEngines()
         refreshTtsVoices()
+        refreshSystemAccess()
         if (settings.alwaysOn) {
-            runCatching { AlwaysOnService.start(app, settings.wakeWord, paused = true) }
+            runCatching { AlwaysOnService.start(app, settings.wakeWord) }
         }
         if (settings.autoCheckUpdates) checkForUpdates(silent = true)
+    }
+
+    /** Re-reads device-control, notification-access, battery and wake-model status. */
+    fun refreshSystemAccess() {
+        val ctx: Context = getApplication()
+        WakeModelManager.refresh(ctx)
+        val acc = DeviceAccessibilityService.isEnabled(ctx)
+        val notif = UltronNotificationListener.isEnabled(ctx)
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val batt = try {
+            pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+        } catch (_: Exception) {
+            false
+        }
+        _state.update {
+            it.copy(
+                accessibilityEnabled = acc,
+                notificationAccessEnabled = notif,
+                batteryUnrestricted = batt,
+            )
+        }
+    }
+
+    fun downloadWakeModel() {
+        val app = getApplication<Application>()
+        WakeModelManager.refresh(app)
+        WakeModelManager.download(app)
+        notify("Downloading offline wake model (41 MB)…")
     }
 
     private fun refreshDeviceLine() {
@@ -770,6 +842,8 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 error = message,
             )
         }
+        releaseSentryMic()
+        syncSentrySuppression()
     }
 
     private fun finishTurn(
@@ -799,6 +873,8 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         refreshMemories()
+        releaseSentryMic()
+        syncSentrySuppression()
 
         val settings = _state.value.settings
         val config = Voices.config(settings)
@@ -849,6 +925,8 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+        releaseSentryMic()
+        syncSentrySuppression()
     }
 
     fun clearChat() {
@@ -882,7 +960,35 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 statusLine = "LISTENING",
             )
         }
-        listener.start(st.settings.speechLang)
+        val pauseSentry = st.settings.alwaysOn
+        if (pauseSentry) {
+            runCatching { AlwaysOnService.pause(getApplication()) }
+            sentryPausedForMic = true
+            // Give the sentry's AudioRecord a moment to release the mic cleanly.
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (_state.value.hudMode == "LISTENING") listener.start(st.settings.speechLang)
+            }, 220L)
+        } else {
+            listener.start(st.settings.speechLang)
+        }
+    }
+
+    /** Gives the microphone back to the always-on sentry after an in-app capture. */
+    private fun releaseSentryMic() {
+        if (!sentryPausedForMic) return
+        sentryPausedForMic = false
+        val st = _state.value
+        if (st.settings.alwaysOn) {
+            runCatching { AlwaysOnService.resume(getApplication()) }
+        }
+    }
+
+    /** Mutes wake detection (without closing the mic) while the app itself speaks. */
+    private fun syncSentrySuppression() {
+        val st = _state.value
+        if (!st.settings.alwaysOn || !st.alwaysOnRunning) return
+        val mute = st.speaking || st.isListening
+        runCatching { AlwaysOnService.suppress(getApplication(), mute) }
     }
 
     fun stopListening() {
@@ -899,6 +1005,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 statusLine = "STANDBY",
             )
         }
+        releaseSentryMic()
     }
 
     fun speakPreview(text: String? = null) {
@@ -960,6 +1067,10 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             voiceProfile = if (s.voiceProfile in VOICE_PROFILE_IDS) s.voiceProfile else "spader",
             voiceEngine = s.voiceEngine.trim().take(160),
             voiceName = s.voiceName.trim().take(160),
+            voicePitch = s.voicePitch.coerceIn(0.7f, 1.3f),
+            voiceRate = s.voiceRate.coerceIn(0.7f, 1.3f),
+            wakeSensitivity = s.wakeSensitivity.coerceIn(0f, 1f),
+            wakeEngine = if (s.wakeEngine in setOf("vosk", "system")) s.wakeEngine else "vosk",
             replyStyle = if (s.replyStyle in setOf("concise", "balanced", "detailed")) s.replyStyle else "balanced",
             speechLang = if (s.speechLang in setOf("en-IN", "en-US", "hi-IN")) s.speechLang else "en-IN",
             extraInstructions = s.extraInstructions.take(1200),
@@ -977,6 +1088,16 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         if (prev.speechLang != clean.speechLang || prev.voiceEngine != clean.voiceEngine) {
             refreshTtsVoices()
         }
+        if (clean.alwaysOn && prev.wakeEngine != clean.wakeEngine) {
+            runCatching { AlwaysOnService.start(getApplication(), clean.wakeWord) }
+        }
+    }
+
+    /** Re-arms the sentry so a new mic sensitivity takes effect. */
+    fun restartSentry() {
+        val st = _state.value
+        if (!st.settings.alwaysOn) return
+        runCatching { AlwaysOnService.start(getApplication(), st.settings.wakeWord) }
     }
 
     // ── Companion ───────────────────────────────────────────────────────────
@@ -1024,7 +1145,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         if (enabled) {
             maybeRequestNotificationPermission()
-            runCatching { AlwaysOnService.start(app, updated.wakeWord, paused = appInForeground) }
+            runCatching { AlwaysOnService.start(app, updated.wakeWord) }
                 .onFailure { e ->
                     val reverted = updated.copy(alwaysOn = false)
                     settingsRepo.save(reverted)
@@ -1042,7 +1163,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Called by MainActivity so the sentry knows whether the UI holds the microphone. */
+    /** Called by MainActivity; the sentry keeps listening in the background and foreground. */
     fun setAppForeground(foreground: Boolean) {
         appInForeground = foreground
     }
@@ -1053,7 +1174,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         updateSettings(updated)
         if (updated.alwaysOn) {
             runCatching {
-                AlwaysOnService.start(getApplication(), w, paused = appInForeground)
+                AlwaysOnService.start(getApplication(), w)
             }
         }
     }

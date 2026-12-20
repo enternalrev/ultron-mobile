@@ -1,6 +1,8 @@
 package ai.enternalrev.ultron.ai
 
 import ai.enternalrev.ultron.data.MemoryStore
+import ai.enternalrev.ultron.service.DeviceAccessibilityService
+import ai.enternalrev.ultron.service.UltronNotificationListener
 import ai.enternalrev.ultron.timer.AlarmScheduler
 import ai.enternalrev.ultron.util.UiBus
 import ai.enternalrev.ultron.util.formatBytes
@@ -274,6 +276,52 @@ class UltronTools(
             description = "Capture the phone's current screen and attach the frame to your next reasoning step so you can see and describe or act on what is displayed. Requires screen sharing to be enabled by the Boss in CONFIG → SCREEN SHARE; if inactive, tell the Boss to enable it.",
         ),
         ToolSpec(
+            name = "play_youtube",
+            category = "Automation",
+            mode = "SONIC",
+            description = "Play a song or video on YouTube. Opens the YouTube app, searches for the query and (when ULTRON Device Control accessibility is enabled) taps the first result to start playback automatically. Use this whenever the Boss says \"play <name> on YouTube\" or asks to play a song.",
+            params = listOf(
+                ToolParam("query", "STRING", "Song, video or artist to search for and play."),
+            ),
+        ),
+        ToolSpec(
+            name = "device_action",
+            category = "Device",
+            mode = "MATRIX",
+            description = "Operate the phone's screen through the ULTRON Device Control accessibility service: back, home, recents, notifications, quick_settings, lock, tap_text (tap visible text), tap_id (tap view id), tap (x,y), swipe (x,y to x2,y2), type (replace text in the focused field), scroll_down, scroll_up. Requires accessibility to be enabled in CONFIG → DEVICE CONTROL; if disabled, tell the Boss to enable it.",
+            params = listOf(
+                ToolParam(
+                    "action", "STRING", "The screen action to perform.",
+                    options = listOf(
+                        "back", "home", "recents", "notifications", "quick_settings", "lock",
+                        "tap_text", "tap_id", "tap", "swipe", "type", "scroll_down", "scroll_up",
+                    ),
+                ),
+                ToolParam("text", "STRING", "Text to tap (tap_text) or type (type).", required = false),
+                ToolParam("id", "STRING", "View resource id to tap, e.g. 'thumbnail' or a full 'package:id/name'.", required = false),
+                ToolParam("index", "INTEGER", "Zero-based match index for tap_text/tap_id (default 0).", required = false),
+                ToolParam("x", "INTEGER", "X coordinate in pixels for tap/swipe.", required = false),
+                ToolParam("y", "INTEGER", "Y coordinate in pixels for tap/swipe.", required = false),
+                ToolParam("x2", "INTEGER", "End X coordinate in pixels for swipe.", required = false),
+                ToolParam("y2", "INTEGER", "End Y coordinate in pixels for swipe.", required = false),
+            ),
+        ),
+        ToolSpec(
+            name = "read_screen",
+            category = "Recon",
+            mode = "SENTRY",
+            description = "Read the visible text on the current screen via the accessibility service (works in any app). For an actual image of the screen use see_screen instead (requires screen sharing).",
+        ),
+        ToolSpec(
+            name = "read_notifications",
+            category = "Recon",
+            mode = "SENTRY",
+            description = "Read the phone's active notifications (what the Boss missed). Requires notification access to be enabled in CONFIG → DEVICE CONTROL.",
+            params = listOf(
+                ToolParam("limit", "INTEGER", "Maximum number of notifications to return (1-20, default 8).", required = false),
+            ),
+        ),
+        ToolSpec(
             name = "open_dialer",
             category = "Automation",
             mode = "GHOST",
@@ -372,6 +420,10 @@ class UltronTools(
                 "send_sms" -> sendSms(args.str("phone_number"), args.str("message"))
                 "send_whatsapp" -> sendWhatsApp(args.str("phone_number"), args.str("message"))
                 "see_screen" -> seeScreen()
+                "play_youtube" -> playYoutube(args.str("query"))
+                "device_action" -> deviceAction(args)
+                "read_screen" -> readScreen()
+                "read_notifications" -> readNotifications(args.int("limit", 8))
                 "open_dialer" -> openDialer(args.str("phone_number"))
                 "open_system_screen" -> openSystemScreen(args.str("screen"))
                 "clipboard" -> clipboard(args.str("action", "get"), args.str("text"))
@@ -799,6 +851,159 @@ class UltronTools(
         } catch (e: SecurityException) {
             ToolResult(false, "Android refused to change focus mode: ${e.message ?: "permission denied"}.")
         }
+    }
+
+    private fun playYoutube(query: String): ToolResult {
+        val q = query.trim()
+        if (q.isEmpty()) return ToolResult(false, "No song or video name was given.")
+        val enc = URLEncoder.encode(q, "UTF-8").replace("+", "%20")
+        val webUrl = "https://www.youtube.com/results?search_query=$enc"
+        val vndUrl = "vnd.youtube://results?search_query=$enc"
+        val pm = context.packageManager
+        fun installed(pkg: String): Boolean = try {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(pkg, 0) != null
+        } catch (_: Exception) {
+            false
+        }
+        val yt = "com.google.android.youtube"
+        var openedInYouTube = false
+        if (installed(yt)) {
+            val candidates = listOf(
+                Intent(Intent.ACTION_VIEW, Uri.parse(vndUrl)).setPackage(yt),
+                Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).setPackage(yt),
+            )
+            for (i in candidates) {
+                try {
+                    context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    openedInYouTube = true
+                    break
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (!openedInYouTube) {
+            try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                return ToolResult(false, "Could not open YouTube or a browser: ${e.message ?: "no activity"}")
+            }
+        }
+        val accessibility = DeviceAccessibilityService.isEnabled(context)
+        if (accessibility && openedInYouTube) {
+            DeviceAccessibilityService.schedulePlayFirstResult(2800L)
+            return ToolResult(
+                true,
+                "Opened YouTube and searched for \"$q\". Tapping the first video result now to start playing it. If it is not the track the Boss wanted, ask which result to pick or say next.",
+                JSONObject().put("query", q).put("autoplay", true).put("app", "youtube"),
+            )
+        }
+        val note = if (openedInYouTube) {
+            "YouTube is open with search results for \"$q\". Enable ULTRON Device Control in CONFIG → DEVICE CONTROL (Android accessibility settings) and I can tap the first result to play automatically; for now tap the first video."
+        } else {
+            "Opened YouTube search results for \"$q\" in the browser. Install the YouTube app and enable ULTRON Device Control so I can auto-play the first result."
+        }
+        return ToolResult(true, note, JSONObject().put("query", q).put("autoplay", false))
+    }
+
+    private fun deviceAction(args: JSONObject): ToolResult {
+        val action = args.str("action").trim().lowercase(Locale.ROOT)
+        if (action.isEmpty()) return ToolResult(false, "No device action was given.")
+        if (!DeviceAccessibilityService.isEnabled(context)) {
+            return ToolResult(false, "Device control is not enabled. Ask the Boss to open CONFIG → DEVICE CONTROL in ULTRON and turn on Accessibility for ULTRON (Android Settings → Accessibility → ULTRON).")
+        }
+        return when (action) {
+            "back", "home", "recents", "notifications", "quick_settings", "lock" -> {
+                val ok = DeviceAccessibilityService.performGlobal(context, action)
+                if (ok) ToolResult(true, "Performed $action on the phone.") else ToolResult(false, "Android refused the $action action.")
+            }
+            "tap_text" -> {
+                val text = args.str("text").trim()
+                if (text.isEmpty()) return ToolResult(false, "tap_text needs text to tap.")
+                val idx = args.int("index", 0)
+                if (DeviceAccessibilityService.clickText(context, text, exact = false, index = idx)) {
+                    ToolResult(true, "Tapped \"$text\" on screen.")
+                } else {
+                    ToolResult(false, "No visible tappable element matching \"$text\" was found on the current screen. Try read_screen to inspect what is visible.")
+                }
+            }
+            "tap_id" -> {
+                val id = args.str("id").trim()
+                if (id.isEmpty()) return ToolResult(false, "tap_id needs a view id.")
+                val idx = args.int("index", 0)
+                if (DeviceAccessibilityService.clickId(context, id, idx)) {
+                    ToolResult(true, "Tapped view id \"$id\".")
+                } else {
+                    ToolResult(false, "No visible element with id \"$id\" was found. Try read_screen or tap_text instead.")
+                }
+            }
+            "tap" -> {
+                val x = args.int("x", -1)
+                val y = args.int("y", -1)
+                if (x < 0 || y < 0) return ToolResult(false, "tap needs non-negative x and y pixel coordinates.")
+                if (DeviceAccessibilityService.tap(context, x.toFloat(), y.toFloat())) {
+                    ToolResult(true, "Tapped at ($x, $y).")
+                } else {
+                    ToolResult(false, "The tap gesture was rejected.")
+                }
+            }
+            "swipe" -> {
+                val x = args.int("x", -1)
+                val y = args.int("y", -1)
+                val x2 = args.int("x2", -1)
+                val y2 = args.int("y2", -1)
+                if (x < 0 || y < 0 || x2 < 0 || y2 < 0) {
+                    return ToolResult(false, "swipe needs x, y, x2 and y2 pixel coordinates.")
+                }
+                if (DeviceAccessibilityService.swipe(context, x.toFloat(), y.toFloat(), x2.toFloat(), y2.toFloat())) {
+                    ToolResult(true, "Swiped from ($x, $y) to ($x2, $y2).")
+                } else {
+                    ToolResult(false, "The swipe gesture was rejected.")
+                }
+            }
+            "type" -> {
+                val text = args.str("text")
+                if (text.isEmpty()) return ToolResult(false, "type needs text to enter.")
+                if (DeviceAccessibilityService.setText(context, text)) {
+                    ToolResult(true, "Typed text into the focused field.")
+                } else {
+                    ToolResult(false, "No focused editable field was found. Tap the field first with tap_text or tap, then try type again.")
+                }
+            }
+            "scroll_down", "scroll_up" -> {
+                val dm = context.resources.displayMetrics
+                val cx = dm.widthPixels / 2f
+                val cy = dm.heightPixels / 2f
+                val span = dm.heightPixels * 0.32f
+                val (y1, y2) = if (action == "scroll_down") (cy + span) to (cy - span) else (cy - span) to (cy + span)
+                if (DeviceAccessibilityService.swipe(context, cx, y1, cx, y2, 320L)) {
+                    ToolResult(true, "Scrolled ${action.removePrefix("scroll_")}.")
+                } else {
+                    ToolResult(false, "The scroll gesture was rejected.")
+                }
+            }
+            else -> ToolResult(false, "Unknown device action '$action'. Use back, home, recents, notifications, quick_settings, lock, tap_text, tap_id, tap, swipe, type, scroll_down or scroll_up.")
+        }
+    }
+
+    private fun readScreen(): ToolResult {
+        if (!DeviceAccessibilityService.isEnabled(context)) {
+            return ToolResult(false, "Device control is not enabled, so I cannot read the screen text. Ask the Boss to enable CONFIG → DEVICE CONTROL → Accessibility (or enable Screen share and use see_screen for an image).")
+        }
+        val text = DeviceAccessibilityService.readScreenText(context)
+        if (text.isBlank()) {
+            return ToolResult(false, "The screen shows no readable text right now (it may be an image, video or secure screen). Use see_screen with screen sharing for a visual look.")
+        }
+        return ToolResult(true, "Visible screen text:\n$text", JSONObject().put("text", text))
+    }
+
+    private fun readNotifications(limit: Int): ToolResult {
+        if (!UltronNotificationListener.isEnabled(context)) {
+            return ToolResult(false, "Notification access is not enabled. Ask the Boss to turn on Notification access for ULTRON in CONFIG → DEVICE CONTROL (or Android Settings → Notification access).")
+        }
+        val n = limit.coerceIn(1, 20)
+        val summary = UltronNotificationListener.summary(n)
+        return ToolResult(true, summary, JSONObject().put("count", UltronNotificationListener.notifications().size))
     }
 
     private fun purgeCache(): ToolResult {

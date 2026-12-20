@@ -33,3 +33,23 @@ Screen sharing:
 Voice:
   Ultron's spoken replies use the device's installed Android TTS engines
   and voices. Voice presets change pitch, rate and cadence locally.
+
+Offline wake engine:
+  ULTRON's continuous always-on wake word uses Vosk
+  (https://alphacephei.com/vosk/, Apache License 2.0) with JNA
+  (https://github.com/java-native-access/jna, LGPL 2.1 / Apache 2.0).
+  The small English model (vosk-model-small-en-us-0.15) is downloaded once
+  from alphacephei.com when always-on is enabled and stored only in the
+  app's private files directory. Wake audio is processed on-device in memory
+  and never stored or uploaded.
+
+Device control & notifications:
+  The optional Accessibility service and Notification access are disabled
+  until the user enables them in Android settings. They are used only when
+  the user asks Ultron to perform a screen action, read the screen, or read
+  notifications. Screen text and notification summaries are sent only to the
+  model provider the user has configured, as part of the requested task.
+
+YouTube:
+  YouTube is a trademark of Google LLC. ULTRON opens the installed YouTube
+  app and searches it; it is not affiliated with or endorsed by Google.

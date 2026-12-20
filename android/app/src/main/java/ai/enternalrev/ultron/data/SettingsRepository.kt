@@ -33,6 +33,8 @@ class SettingsRepository(context: Context) {
             voiceProfile = voiceProfile,
             voiceEngine = prefs.getString("voice_engine", d.voiceEngine) ?: d.voiceEngine,
             voiceName = prefs.getString("voice_name", d.voiceName) ?: d.voiceName,
+            voicePitch = prefs.getFloat("voice_pitch", d.voicePitch).coerceIn(0.7f, 1.3f),
+            voiceRate = prefs.getFloat("voice_rate", d.voiceRate).coerceIn(0.7f, 1.3f),
             voiceHumanize = prefs.getBoolean("voice_humanize", d.voiceHumanize),
             streamSpeech = prefs.getBoolean("stream_speech", d.streamSpeech),
             fastMode = prefs.getBoolean("fast_mode", d.fastMode),
@@ -43,6 +45,8 @@ class SettingsRepository(context: Context) {
             theme = theme,
             alwaysOn = prefs.getBoolean("always_on", d.alwaysOn),
             wakeWord = prefs.getString("wake_word", d.wakeWord) ?: d.wakeWord,
+            wakeEngine = prefs.getString("wake_engine", d.wakeEngine) ?: d.wakeEngine,
+            wakeSensitivity = prefs.getFloat("wake_sensitivity", d.wakeSensitivity).coerceIn(0f, 1f),
             autoListen = prefs.getBoolean("auto_listen", d.autoListen),
             haptics = prefs.getBoolean("haptics", d.haptics),
             keepScreenOn = prefs.getBoolean("keep_screen_on", d.keepScreenOn),
@@ -71,6 +75,8 @@ class SettingsRepository(context: Context) {
             .putString("voice_profile", s.voiceProfile)
             .putString("voice_engine", s.voiceEngine)
             .putString("voice_name", s.voiceName)
+            .putFloat("voice_pitch", s.voicePitch.coerceIn(0.7f, 1.3f))
+            .putFloat("voice_rate", s.voiceRate.coerceIn(0.7f, 1.3f))
             .putBoolean("voice_humanize", s.voiceHumanize)
             .putBoolean("stream_speech", s.streamSpeech)
             .putBoolean("fast_mode", s.fastMode)
@@ -81,6 +87,8 @@ class SettingsRepository(context: Context) {
             .putString("theme", s.theme)
             .putBoolean("always_on", s.alwaysOn)
             .putString("wake_word", s.wakeWord)
+            .putString("wake_engine", s.wakeEngine)
+            .putFloat("wake_sensitivity", s.wakeSensitivity.coerceIn(0f, 1f))
             .putBoolean("auto_listen", s.autoListen)
             .putBoolean("haptics", s.haptics)
             .putBoolean("keep_screen_on", s.keepScreenOn)

@@ -1,16 +1,23 @@
 package ai.enternalrev.ultron
 
-import ai.enternalrev.ultron.service.AlwaysOnService
 import ai.enternalrev.ultron.ui.AppRoot
 import ai.enternalrev.ultron.util.UiBus
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Color
+import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -18,6 +25,14 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val vm: UltronViewModel by viewModels()
+    private var pendingTalk = false
+
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && pendingTalk) {
+            pendingTalk = false
+            vm.beginListening()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,33 +52,78 @@ class MainActivity : ComponentActivity() {
         setContent {
             AppRoot(vm)
         }
+        publishShortcuts()
+        handleShortcut(intent)
     }
 
-    override fun onStart() {
-        super.onStart()
-        vm.setAppForeground(true)
-        // The in-app microphone and the always-on sentry never compete for audio.
-        val s = vm.state.value.settings
-        if (s.alwaysOn) runCatching { AlwaysOnService.pause(this) }
+    /** Launcher long-press shortcuts: talk now, or toggle the sentry. */
+    private fun publishShortcuts() {
+        try {
+            val sm = getSystemService(ShortcutManager::class.java) ?: return
+            val icon = Icon.createWithResource(this, R.drawable.ic_stat_ultron)
+            val talk = ShortcutInfo.Builder(this, "talk")
+                .setShortLabel(getString(R.string.shortcut_talk_short))
+                .setLongLabel(getString(R.string.shortcut_talk_long))
+                .setIcon(icon)
+                .setIntent(Intent(this, MainActivity::class.java).setAction(ACTION_TALK))
+                .build()
+            val toggle = ShortcutInfo.Builder(this, "toggle_sentry")
+                .setShortLabel(getString(R.string.shortcut_sentry_short))
+                .setLongLabel(getString(R.string.shortcut_sentry_long))
+                .setIcon(icon)
+                .setIntent(Intent(this, MainActivity::class.java).setAction(ACTION_TOGGLE_SENTRY))
+                .build()
+            sm.dynamicShortcuts = listOf(talk, toggle)
+        } catch (_: Exception) {
+        }
     }
 
-    override fun onStop() {
-        super.onStop()
-        vm.setAppForeground(false)
-        val s = vm.state.value.settings
-        if (s.alwaysOn) {
-            runCatching {
-                if (AlwaysOnService.running.value) {
-                    AlwaysOnService.resume(this)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShortcut(intent)
+    }
+
+    /** Handles launcher shortcuts: start talking, or toggle the always-on sentry. */
+    private fun handleShortcut(intent: Intent?) {
+        when (intent?.action) {
+            ACTION_TOGGLE_SENTRY -> {
+                intent.action = null
+                val s = vm.state.value.settings
+                vm.setAlwaysOn(!s.alwaysOn)
+            }
+            ACTION_TALK -> {
+                intent.action = null
+                val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    vm.beginListening()
                 } else {
-                    AlwaysOnService.start(this, s.wakeWord, paused = false)
+                    pendingTalk = true
+                    micPermission.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        vm.setAppForeground(true)
+        vm.refreshSystemAccess()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        vm.setAppForeground(false)
+    }
+
     override fun onDestroy() {
         if (isFinishing) UiBus.resetBrightness()
         super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_TALK = "ai.enternalrev.ultron.action.TALK"
+        const val ACTION_TOGGLE_SENTRY = "ai.enternalrev.ultron.action.TOGGLE_SENTRY"
     }
 }

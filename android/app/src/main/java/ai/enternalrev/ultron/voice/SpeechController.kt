@@ -162,7 +162,7 @@ class SpeechController(context: Context) {
     }
 
     private fun speakChunks(engine: TextToSpeech, mySession: Int, config: VoiceConfig, chunks: List<String>, gapFirst: Boolean) {
-        val (basePitch, baseRate) = Voices.tuning(config.profile, config.warp)
+        val (basePitch, baseRate) = Voices.tuning(config.profile, config.warp, config.pitchMul, config.rateMul)
         if (gapFirst && config.humanize) {
             runCatching { engine.playSilentUtterance(170L, TextToSpeech.QUEUE_ADD, "s-$mySession-g${counter.incrementAndGet()}") }
         }

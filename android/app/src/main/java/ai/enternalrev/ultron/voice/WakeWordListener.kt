@@ -20,7 +20,7 @@ class WakeWordListener(
     private val context: Context,
     private val onWake: (String) -> Unit,
     private val onStatus: (String) -> Unit = {},
-) {
+) : WakeEngine {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var running = false
@@ -28,6 +28,7 @@ class WakeWordListener(
     private var wakeWords: List<String> = listOf("ultron")
     private var restartToken = 0
     private var lastWakeAt = 0L
+    @Volatile private var suppressed = false
 
     private val listener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
@@ -52,7 +53,7 @@ class WakeWordListener(
         }
 
         override fun onResults(results: Bundle?) {
-            if (!running || paused) return
+            if (!running || paused || suppressed) return
             val text = results
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
@@ -61,7 +62,7 @@ class WakeWordListener(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
-            if (!running || paused) return
+            if (!running || paused || suppressed) return
             val text = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()
@@ -72,35 +73,41 @@ class WakeWordListener(
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    fun start(words: List<String>) {
+    override fun start(words: List<String>, sensitivity: Float) {
         wakeWords = normalizeWords(words)
         running = true
         paused = false
+        suppressed = false
         lastWakeAt = 0L
         main.post { begin() }
     }
 
-    fun pause() {
+    override fun pause() {
         paused = true
         restartToken++
         main.post { cancelInternal() }
     }
 
-    fun resume() {
+    override fun resume() {
         if (!running) return
         paused = false
         restartToken++
         main.post { begin() }
     }
 
-    fun stop() {
+    override fun stop() {
         running = false
         paused = false
+        suppressed = false
         restartToken++
         main.post {
             cancelInternal()
             destroyInternal()
         }
+    }
+
+    override fun suppress(on: Boolean) {
+        suppressed = on
     }
 
     private fun begin() {
@@ -135,6 +142,7 @@ class WakeWordListener(
 
     /** Returns true if the wake word was matched and [onWake] was invoked. */
     private fun handle(raw: String): Boolean {
+        if (suppressed) return false
         val normalized = normalize(raw)
         if (normalized.isBlank()) return false
         val hit = wakeWords.firstOrNull { containsPhrase(normalized, it) } ?: return false

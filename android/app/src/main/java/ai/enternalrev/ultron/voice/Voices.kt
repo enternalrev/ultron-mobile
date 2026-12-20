@@ -11,6 +11,8 @@ data class VoiceConfig(
     val voiceName: String,
     val humanize: Boolean,
     val lang: String,
+    val pitchMul: Float = 1f,
+    val rateMul: Float = 1f,
 )
 
 /**
@@ -26,18 +28,25 @@ object Voices {
         voiceName = settings.voiceName,
         humanize = settings.voiceHumanize,
         lang = settings.speechLang,
+        pitchMul = settings.voicePitch,
+        rateMul = settings.voiceRate,
     )
 
-    /** Returns (pitch, rate) for a preset blended by the depth/warp slider. */
-    fun tuning(profile: String, warp: Float): Pair<Float, Float> {
+    /** Returns (pitch, rate) for a preset blended by the depth/warp slider and fine-tune multipliers. */
+    fun tuning(
+        profile: String,
+        warp: Float,
+        pitchMul: Float = 1f,
+        rateMul: Float = 1f,
+    ): Pair<Float, Float> {
         val spec = VOICE_PROFILES.firstOrNull { it.id == profile } ?: VOICE_PROFILES.first()
         val w = warp.coerceIn(0f, 1f)
         // Deep-Vocal uses the full warp range; other presets keep their own
         // character and only bend slightly with the depth slider.
         val depth = if (spec.id == "spader") 1f else 0.45f
-        val pitch = (1f - (1f - spec.pitch) * w * depth).coerceIn(0.40f, 1.60f)
-        val rate = (1f - (1f - spec.rate) * w * depth).coerceIn(0.60f, 1.40f)
-        return pitch to rate
+        val pitch = (1f - (1f - spec.pitch) * w * depth) * pitchMul.coerceIn(0.7f, 1.3f)
+        val rate = (1f - (1f - spec.rate) * w * depth) * rateMul.coerceIn(0.7f, 1.3f)
+        return pitch.coerceIn(0.35f, 1.8f) to rate.coerceIn(0.5f, 1.7f)
     }
 
     fun clean(text: String): String {

@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ULTRON</string>
+    <string name="accessibility_summary">Lets ULTRON operate the phone on command</string>
+    <string name="accessibility_description">ULTRON uses this service only when the Boss asks it to act: tapping on-screen buttons and YouTube results, typing into fields, swiping, navigating back/home, and reading the visible screen text. Nothing is collected or sent automatically.</string>
+    <string name="shortcut_talk_short">Talk to Ultron</string>
+    <string name="shortcut_talk_long">Talk to Ultron now</string>
+    <string name="shortcut_sentry_short">Toggle sentry</string>
+    <string name="shortcut_sentry_long">Turn always-on sentry on or off</string>
 </resources>

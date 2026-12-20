@@ -28,6 +28,9 @@ data class Settings(
     val voiceName: String = "",
     /** Natural sentence pauses and light prosody. */
     val voiceHumanize: Boolean = true,
+    /** Fine-tune multipliers on top of the voice preset (0.7..1.3). */
+    val voicePitch: Float = 1f,
+    val voiceRate: Float = 1f,
     /** Start speaking the first sentences while the reply is still streaming. */
     val streamSpeech: Boolean = true,
     /** Latency-first mode: shorter context, smaller token budget and compact prompt. */
@@ -36,11 +39,15 @@ data class Settings(
     val reducedMotion: Boolean = false,
     val autoCheckUpdates: Boolean = true,
     val temperature: Float = 0.85f,
-    /** "mono" (default, minimalist monochrome) or "crimson" (classic Ultron HUD). */
+    /** "mono" (default), "crimson", "amber" or "emerald". */
     val theme: String = "mono",
     /** Always-on wake-word sentry (foreground microphone service). */
     val alwaysOn: Boolean = false,
     val wakeWord: String = "ultron",
+    /** "vosk" = continuous offline engine (default), "system" = Android speech service. */
+    val wakeEngine: String = "vosk",
+    /** Wake-word VAD sensitivity 0 = low (fewer false wakes) .. 1 = high. */
+    val wakeSensitivity: Float = 0.5f,
     /** Re-open the microphone automatically after a voice-initiated reply. */
     val autoListen: Boolean = true,
     val haptics: Boolean = true,

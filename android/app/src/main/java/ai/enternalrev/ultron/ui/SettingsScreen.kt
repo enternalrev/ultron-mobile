@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -129,7 +130,7 @@ fun SettingsScreen(
         SettingSection(title = "Always-on sentry", icon = Icons.Rounded.Sensors) {
             SettingToggleRow(
                 title = "Always-on wake word",
-                subtitle = "Stays on until you switch it off. Listens silently for its name, runs tasks like WhatsApp messages hands-free, speaks the result, then goes quiet and re-arms itself.",
+                subtitle = "Stays on until you switch it off. The mic stays open continuously in the background, reacts when you say \"${s.wakeWord}\", runs tasks like WhatsApp messages or YouTube playback hands-free, speaks the result, then goes quiet and keeps listening.",
                 checked = s.alwaysOn,
                 onChange = { vm.setAlwaysOn(it) },
             )
@@ -178,9 +179,104 @@ fun SettingsScreen(
                     filled = true,
                 )
             }
+            Spacer(Modifier.height(12.dp))
+            Text("WAKE ENGINE", style = MaterialTheme.typography.labelSmall, color = hud.muted)
+            Spacer(Modifier.height(6.dp))
+            SegmentedChips(
+                options = listOf("vosk" to "OFFLINE · CONTINUOUS", "system" to "ANDROID SPEECH"),
+                selected = s.wakeEngine,
+                onSelect = { vm.updateSettings(s.copy(wakeEngine = it)) },
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                when {
+                    s.wakeEngine == "system" -> "Android's speech service restarts after every silence, so the mic indicator can blink off and on. Use the offline engine for a truly continuous background mic."
+                    state.wakeModelReady -> "Offline wake model ready. The microphone stays open continuously with no restart flicker and works without internet."
+                    state.wakeModelStatus == "DOWNLOADING" -> "Downloading offline wake model… ${((state.wakeModelProgress ?: 0f) * 100).roundToInt()}% (41 MB, one-time). Android speech bridges until it finishes."
+                    state.wakeModelStatus == "FAILED" -> "Offline wake model download failed. Tap download to retry; Android speech bridges meanwhile."
+                    else -> "Offline wake model not installed yet (41 MB, one-time download). Until then Android speech bridges; download it to enable the continuous offline mic."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = hud.muted,
+            )
+            if (s.wakeEngine == "vosk" && !state.wakeModelReady) {
+                Spacer(Modifier.height(8.dp))
+                state.wakeModelProgress?.let { p ->
+                    LinearProgressIndicator(
+                        progress = { p },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = hud.accent,
+                        trackColor = hud.panelHi,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                ActionButton(
+                    text = if (state.wakeModelStatus == "DOWNLOADING") "DOWNLOADING…" else "DOWNLOAD OFFLINE MODEL (41 MB)",
+                    onClick = { vm.downloadWakeModel() },
+                    enabled = state.wakeModelStatus != "DOWNLOADING",
+                    filled = true,
+                    icon = Icons.Rounded.Download,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Text(
-                "Say \"${s.wakeWord}\" followed by a command, or just the wake word and wait for the prompt. Speech recognition uses Android's speech service; battery consumption is higher while active. On Android 13+, allow notifications so the sentry status is visible.",
+                "MIC SENSITIVITY  ·  ${(s.wakeSensitivity * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = hud.muted,
+            )
+            Slider(
+                value = s.wakeSensitivity,
+                onValueChange = { vm.updateSettings(s.copy(wakeSensitivity = it)) },
+                onValueChangeFinished = { vm.restartSentry() },
+                valueRange = 0f..1f,
+                colors = sliderColors(),
+            )
+            Text(
+                "Lower ignores quiet rooms and background noise; higher catches softer voices.",
+                style = MaterialTheme.typography.bodySmall,
+                color = hud.muted,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PulsingDot(
+                    color = if (state.batteryUnrestricted) hud.signal else hud.dim,
+                    active = state.batteryUnrestricted,
+                    size = 7,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (state.batteryUnrestricted) "BATTERY UNRESTRICTED  ·  SENTRY CAN RUN FOREVER"
+                    else "BATTERY OPTIMIZATION MAY PAUSE THE SENTRY",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (state.batteryUnrestricted) hud.text else hud.muted,
+                )
+            }
+            if (!state.batteryUnrestricted) {
+                Spacer(Modifier.height(6.dp))
+                ActionButton(
+                    text = "ALLOW BACKGROUND ALWAYS",
+                    onClick = {
+                        try {
+                            val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                .setData(android.net.Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(i)
+                        } catch (_: Exception) {
+                            try {
+                                context.startActivity(
+                                    Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                            } catch (_: Exception) {
+                            }
+                        }
+                    },
+                    filled = true,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Say \"${s.wakeWord}\" followed by a command, or just the wake word and wait for the prompt. The sentry keeps listening in the foreground and background, re-arms after every task, restores itself after a reboot and only turns off when you toggle it off (or tap STOP in its notification / Quick Settings tile). On Android 13+, allow notifications so the sentry status is visible.",
                 style = MaterialTheme.typography.bodySmall,
                 color = hud.muted,
             )
@@ -226,6 +322,96 @@ fun SettingsScreen(
             )
         }
 
+        // ── DEVICE CONTROL ──────────────────────────────────────────────────
+        SettingSection(title = "Device control", icon = Icons.Rounded.TouchApp) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PulsingDot(
+                    color = if (state.accessibilityEnabled) hud.signal else hud.dim,
+                    active = state.accessibilityEnabled,
+                    size = 7,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (state.accessibilityEnabled) "ACCESSIBILITY ACTIVE  ·  CAN TAP, TYPE & PLAY"
+                    else "ACCESSIBILITY OFF",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (state.accessibilityEnabled) hud.text else hud.muted,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Lets Ultron operate the phone on command: \"play Tadipar on YouTube\" opens YouTube, searches and taps the first result; \"tap Settings\" taps on-screen text; \"go back\", \"go home\", \"show notifications\", \"scroll down\", \"type hello\" and screen reading all work through this service.",
+                style = MaterialTheme.typography.bodySmall,
+                color = hud.muted,
+            )
+            Spacer(Modifier.height(8.dp))
+            ActionButton(
+                text = if (state.accessibilityEnabled) "OPEN ACCESSIBILITY SETTINGS" else "ENABLE DEVICE CONTROL",
+                onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    } catch (_: Exception) {
+                    }
+                },
+                filled = !state.accessibilityEnabled,
+                icon = Icons.Rounded.OpenInNew,
+            )
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = hud.line)
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PulsingDot(
+                    color = if (state.notificationAccessEnabled) hud.signal else hud.dim,
+                    active = state.notificationAccessEnabled,
+                    size = 7,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (state.notificationAccessEnabled) "NOTIFICATION ACCESS ACTIVE"
+                    else "NOTIFICATION ACCESS OFF",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (state.notificationAccessEnabled) hud.text else hud.muted,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Lets Ultron read your active notifications when you ask \"what did I miss?\" — for example missed WhatsApp messages and reminders.",
+                style = MaterialTheme.typography.bodySmall,
+                color = hud.muted,
+            )
+            Spacer(Modifier.height(8.dp))
+            ActionButton(
+                text = if (state.notificationAccessEnabled) "OPEN NOTIFICATION ACCESS" else "ENABLE NOTIFICATION ACCESS",
+                onClick = {
+                    try {
+                        context.startActivity(
+                            Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    } catch (_: Exception) {
+                        try {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        } catch (_: Exception) {
+                        }
+                    }
+                },
+                filled = !state.notificationAccessEnabled,
+                icon = Icons.Rounded.OpenInNew,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "On some phones notification access is under Settings → Notifications → Device & app notifications. After enabling, come back to ULTRON to refresh the status. A Quick Settings tile and launcher shortcuts (long-press the ULTRON icon) let you toggle the sentry or start talking instantly.",
+                style = MaterialTheme.typography.bodySmall,
+                color = hud.dim,
+            )
+        }
+
         // ── VOICE ───────────────────────────────────────────────────────────
         SettingSection(title = "Voice studio", icon = Icons.Rounded.GraphicEq) {
             SettingToggleRow(
@@ -268,6 +454,29 @@ fun SettingsScreen(
                 "0% natural  ·  55% default  ·  100% full sub-octave",
                 style = MaterialTheme.typography.bodySmall,
                 color = hud.muted,
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "FINE-TUNE PITCH  ·  ${(s.voicePitch * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = hud.muted,
+            )
+            Slider(
+                value = s.voicePitch,
+                onValueChange = { vm.updateSettings(s.copy(voicePitch = it)) },
+                valueRange = 0.7f..1.3f,
+                colors = sliderColors(),
+            )
+            Text(
+                "FINE-TUNE RATE  ·  ${(s.voiceRate * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = hud.muted,
+            )
+            Slider(
+                value = s.voiceRate,
+                onValueChange = { vm.updateSettings(s.copy(voiceRate = it)) },
+                valueRange = 0.7f..1.3f,
+                colors = sliderColors(),
             )
             Spacer(Modifier.height(10.dp))
             SettingToggleRow(

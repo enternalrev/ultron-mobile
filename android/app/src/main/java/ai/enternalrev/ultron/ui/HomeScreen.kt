@@ -257,6 +257,8 @@ fun HomeScreen(
                 Triple("FOCUS", "Turn on focus mode.", "send"),
                 Triple("TIMER 5M", "Set a timer for 5 minutes labelled Focus.", "send"),
                 Triple("WHATSAPP", "Write a WhatsApp message to my dad saying I will call him tonight.", "send"),
+                Triple("PLAY YOUTUBE", "Play Tadipar on YouTube.", "send"),
+                Triple("MISSED?", "What did I miss? Read my notifications.", "send"),
                 Triple(if (state.screenSharing) "LOOK AT SCREEN" else "SEE SCREEN", "Look at my screen and tell me what is on it.", "screen"),
                 Triple("MEMORY", "", "memory"),
             )
