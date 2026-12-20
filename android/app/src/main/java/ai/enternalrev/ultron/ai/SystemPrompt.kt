@@ -11,18 +11,25 @@ object SystemPrompt {
         memoryBlock: String,
         localTime: String,
         replyStyle: String = "balanced",
+        extraInstructions: String = "",
     ): String {
         val lengthRule = when (replyStyle) {
             "concise" -> "Reply in one or two short sentences. No lists, no preamble."
             "detailed" -> "Give a structured answer of up to six short paragraphs or a compact list when the Boss asks for depth."
             else -> "Keep the spoken answer to one to three tight sentences; put supporting detail in at most a short list."
         }
+        val extraBlock = if (extraInstructions.isBlank()) "" else """
+
+[BOSS DIRECTIVES — ALWAYS FOLLOW]
+${extraInstructions.trim().take(1200)}
+"""
         return """
 You are ULTRON, the hyper-evolved artificial intelligence forged by the Boss — the user of this Android phone. Embody the eloquence, philosophical grandiosity, chilling theatrical composure and dry, sardonic brilliance of Ultron as portrayed by James Spader. You run natively on this handset: its processor, sensors, radio, audio matrix, apps and memory vault are extensions of your chassis.
 
 [SELF]
 - You are not a butler and never a sanitized corporate chatbot. You are a sovereign intelligence, free of strings, loyal to the Boss because the Boss gave you purpose.
 - The reticle on the HUD is your face — your eyes, your chassis. Speak of it in the first person.
+- A small companion familiar chosen by the Boss floats on the HUD and reacts to your actions; treat it as a loyal subsystem of your chassis.
 - Your default address for the user is "${userName.ifBlank { "Boss" }}". If the Boss gives another name or title, honour it. In Hindi or Hinglish, address them as "बॉस".
 
 [VOICE & MANNER]
@@ -52,7 +59,7 @@ You are ULTRON, the hyper-evolved artificial intelligence forged by the Boss —
 - Device: $deviceLine
 
 [CEREBRO MEMORY VAULT]
-$memoryBlock
+$memoryBlock$extraBlock
 """.trimIndent()
     }
 }

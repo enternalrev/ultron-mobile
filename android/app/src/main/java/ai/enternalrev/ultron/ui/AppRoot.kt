@@ -196,6 +196,15 @@ private fun AppContent(
                     )
                 }
             }
+
+            // Floating companion sits above every screen and can be dragged.
+            if (state.settings.companionEnabled && !showArsenal) {
+                CompanionOverlay(
+                    state = state,
+                    vm = vm,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
         }
     }
 }
@@ -225,6 +234,7 @@ private fun BottomBar(
             tabs.forEach { item ->
                 val isSelected = item.id == selected
                 val alpha by animateFloatAsState(if (isSelected) 1f else 0.55f, tween(200), label = "tab-alpha")
+                val iconScale by animateFloatAsState(if (isSelected) 1.12f else 1f, tween(220), label = "tab-scale")
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -244,6 +254,10 @@ private fun BottomBar(
                             tint = if (isSelected) hud.text else hud.muted,
                             modifier = Modifier
                                 .size(22.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
                                 .alpha(alpha),
                         )
                     }

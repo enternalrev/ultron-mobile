@@ -100,22 +100,10 @@ fun SettingsScreen(
     val context = LocalContext.current
     val scroll = rememberScrollState()
 
-    var keyInput by remember { mutableStateOf("") }
-    var keyVisible by remember { mutableStateOf(false) }
-    var replacingKey by remember { mutableStateOf(false) }
     var callsign by remember(s.userName) { mutableStateOf(s.userName) }
     var wakeInput by remember(s.wakeWord) { mutableStateOf(s.wakeWord) }
-    var modelMenu by remember { mutableStateOf(false) }
     var confirmClearChat by remember { mutableStateOf(false) }
     var confirmWipeMemories by remember { mutableStateOf(false) }
-
-    fun submitKey() {
-        if (keyInput.isBlank()) return
-        vm.saveAndTestApiKey(keyInput)
-        keyInput = ""
-        keyVisible = false
-        replacingKey = false
-    }
 
     Column(
         modifier
@@ -132,198 +120,7 @@ fun SettingsScreen(
             color = hud.muted,
         )
 
-        // ── UPLINK ──────────────────────────────────────────────────────────
-        SettingSection(title = "Uplink", icon = Icons.Rounded.Key) {
-            val statusColor = when {
-                state.uplinkOk == true -> hud.text
-                state.uplinkOk == false -> hud.signal
-                state.hasApiKey -> hud.muted
-                else -> hud.signal
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .background(statusColor, CircleShape),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    state.uplinkStatus ?: if (state.hasApiKey) "KEY STORED · NOT TESTED" else "NOT CONFIGURED",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = statusColor,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-
-            if (state.hasApiKey && !replacingKey) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(hud.panelHi, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                ) {
-                    Icon(Icons.Rounded.Key, contentDescription = null, tint = hud.muted, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        state.keyHint.ifBlank { "••••••••" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = hud.text,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text("SEALED", style = MaterialTheme.typography.labelSmall, color = hud.muted)
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton(
-                        text = "TEST UPLINK",
-                        onClick = { vm.testUplink() },
-                        filled = true,
-                    )
-                    ActionButton(
-                        text = "REPLACE",
-                        onClick = { replacingKey = true },
-                    )
-                    ActionButton(
-                        text = "REMOVE",
-                        onClick = {
-                            vm.clearApiKey()
-                            replacingKey = false
-                        },
-                        danger = true,
-                    )
-                }
-            } else {
-                OutlinedTextField(
-                    value = keyInput,
-                    onValueChange = { keyInput = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = {
-                        Text("Paste Gemini API key (AIza…)", color = hud.dim, fontSize = 13.sp)
-                    },
-                    singleLine = true,
-                    visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { submitKey() }),
-                    trailingIcon = {
-                        IconButton(onClick = { keyVisible = !keyVisible }) {
-                            Icon(
-                                if (keyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (keyVisible) "Hide key" else "Show key",
-                                tint = hud.muted,
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = hud.text),
-                    colors = fieldColors(),
-                )
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton(
-                        text = "SAVE & TEST",
-                        onClick = { submitKey() },
-                        enabled = keyInput.isNotBlank(),
-                        filled = true,
-                    )
-                    if (state.hasApiKey) {
-                        ActionButton(text = "CANCEL", onClick = { replacingKey = false })
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "The key is encrypted with Android Keystore and verified after saving. It is sent only to the Gemini API.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = hud.muted,
-                )
-            }
-
-            Spacer(Modifier.height(4.dp))
-            TextButton(
-                onClick = { uri.openUri("https://aistudio.google.com/app/apikey") },
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = hud.muted, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("GET A FREE KEY FROM AI STUDIO", style = MaterialTheme.typography.labelSmall, color = hud.muted)
-            }
-
-            HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 8.dp))
-            Text("MODEL", style = MaterialTheme.typography.labelSmall, color = hud.muted)
-            Spacer(Modifier.height(6.dp))
-            Box {
-                OutlinedButton(
-                    onClick = { modelMenu = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, hud.line),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = hud.panelHi, contentColor = hud.text),
-                ) {
-                    Text(s.model, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Choose model", tint = hud.muted)
-                }
-                DropdownMenu(
-                    expanded = modelMenu,
-                    onDismissRequest = { modelMenu = false },
-                    modifier = Modifier.background(hud.panel),
-                ) {
-                    GEMINI_MODELS.forEach { m ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    m,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (m == s.model) hud.accent else hud.text,
-                                )
-                            },
-                            onClick = {
-                                vm.updateSettings(s.copy(model = m))
-                                modelMenu = false
-                            },
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "TEMPERATURE  ·  ${"%.2f".format(s.temperature)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = hud.muted,
-            )
-            Slider(
-                value = s.temperature,
-                onValueChange = { vm.updateSettings(s.copy(temperature = it)) },
-                valueRange = 0f..1.5f,
-                colors = sliderColors(),
-            )
-            Text(
-                "REPLY LENGTH",
-                style = MaterialTheme.typography.labelSmall,
-                color = hud.muted,
-            )
-            Spacer(Modifier.height(6.dp))
-            SegmentedChips(
-                options = REPLY_STYLES,
-                selected = s.replyStyle,
-                onSelect = { vm.updateSettings(s.copy(replyStyle = it)) },
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "HISTORY DEPTH  ·  ${s.historyLimit} MESSAGES",
-                style = MaterialTheme.typography.labelSmall,
-                color = hud.muted,
-            )
-            Slider(
-                value = s.historyLimit.toFloat(),
-                onValueChange = { vm.updateSettings(s.copy(historyLimit = it.roundToInt())) },
-                valueRange = 6f..48f,
-                colors = sliderColors(),
-            )
-        }
+        UplinkSection(state = state, vm = vm)
 
         // ── ALWAYS-ON ───────────────────────────────────────────────────────
         SettingSection(title = "Always-on sentry", icon = Icons.Rounded.Sensors) {
@@ -508,6 +305,8 @@ fun SettingsScreen(
                 color = hud.muted,
             )
         }
+
+        CompanionSection(state = state, vm = vm)
 
         // ── DATA ────────────────────────────────────────────────────────────
         SettingSection(title = "Data", icon = Icons.Rounded.Storage) {

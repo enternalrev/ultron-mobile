@@ -1,6 +1,6 @@
 package ai.enternalrev.ultron.service
 
-import ai.enternalrev.ultron.ai.GeminiClient
+import ai.enternalrev.ultron.ai.LlmClient
 import ai.enternalrev.ultron.ai.SystemPrompt
 import ai.enternalrev.ultron.ai.UltronTools
 import ai.enternalrev.ultron.data.ChatMessage
@@ -27,7 +27,7 @@ import java.util.Locale
 
 /**
  * Handles a wake-word turn without opening the UI: prompt -> listen (if needed)
- * -> Gemini with on-device tools -> spoken reply. Messages are written to the
+ * -> model with on-device tools -> spoken reply. Messages are written to the
  * same session log the app shows, so background conversations appear in SESSION.
  */
 class HeadlessAgent(
@@ -42,7 +42,7 @@ class HeadlessAgent(
     private val chatStore = ChatStore(appContext)
     private val memoryStore = MemoryStore(appContext)
     private val tools = UltronTools(appContext, memoryStore)
-    private val gemini = GeminiClient()
+    private val llm = LlmClient()
     private val speech = SpeechController(appContext)
     private val listener = VoiceListener(appContext)
 
@@ -77,9 +77,14 @@ class HeadlessAgent(
             delay(120_000)
             if (active) finish()
         }
-        val key = secrets.get(KEY_API)
-        if (key.isBlank()) {
+        val provider = LlmClient.resolveForSettings(settings)
+        val key = secrets.get(LlmClient.keyName(provider.id)).trim()
+        if (provider.protocol == "gemini" && key.isBlank()) {
             speakAndFinish("The Gemini uplink is not configured, Boss.")
+            return
+        }
+        if (!provider.builtIn && (provider.baseUrl.isBlank() || provider.model.isBlank())) {
+            speakAndFinish("The selected provider is not configured, Boss.")
             return
         }
         if (command.isNotBlank()) {
@@ -106,12 +111,17 @@ class HeadlessAgent(
         captureJob?.cancel()
         onStatus("PROCESSING")
         turnJob = scope.launch {
-            val key = secrets.get(KEY_API)
-            if (key.isBlank()) {
+            settings = settingsRepo.load()
+            val provider = LlmClient.resolveForSettings(settings)
+            val key = secrets.get(LlmClient.keyName(provider.id)).trim()
+            if (provider.protocol == "gemini" && key.isBlank()) {
                 speakAndFinish("The Gemini uplink is not configured, Boss.")
                 return@launch
             }
-            settings = settingsRepo.load()
+            if (!provider.builtIn && (provider.baseUrl.isBlank() || provider.model.isBlank())) {
+                speakAndFinish("The selected provider is not configured, Boss.")
+                return@launch
+            }
             val history = chatStore.load()
             val now = System.currentTimeMillis()
             val userMsg = ChatMessage(nextId++, "user", text, time = now)
@@ -126,12 +136,14 @@ class HeadlessAgent(
                 memoryBlock = memoryStore.promptBlock(),
                 localTime = time,
                 replyStyle = settings.replyStyle,
+                extraInstructions = settings.extraInstructions,
             )
 
             val result = try {
                 withContext(Dispatchers.IO) {
-                    gemini.runTurn(
+                    llm.runTurn(
                         apiKey = key,
+                        provider = provider,
                         settings = settings,
                         systemPrompt = sysPrompt,
                         history = history.takeLast(settings.historyLimit.coerceIn(6, 60)),
@@ -197,9 +209,5 @@ class HeadlessAgent(
         listener.destroy()
         speech.shutdown()
         scope.cancel()
-    }
-
-    companion object {
-        private const val KEY_API = "gemini_api_key"
     }
 }

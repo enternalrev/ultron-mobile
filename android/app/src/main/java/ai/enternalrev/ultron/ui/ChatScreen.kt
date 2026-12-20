@@ -80,7 +80,7 @@ fun ChatScreen(
             Column(Modifier.weight(1f)) {
                 Text("SESSION", style = MaterialTheme.typography.titleLarge, color = hud.text)
                 Text(
-                    "${state.messages.size} messages  ·  ${state.settings.model}",
+                    "${state.messages.size} messages  ·  ${state.activeProviderName}  ·  ${state.activeModel}",
                     style = MaterialTheme.typography.labelSmall,
                     color = hud.muted,
                     maxLines = 1,

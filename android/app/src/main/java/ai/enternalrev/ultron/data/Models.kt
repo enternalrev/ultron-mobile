@@ -1,7 +1,21 @@
 package ai.enternalrev.ultron.data
 
+const val PROVIDER_GEMINI = "gemini"
+const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+
+/** A user-added model endpoint (for example a FreeLLMAPI or OpenAI-compatible gateway). */
+data class CustomProvider(
+    val id: String,
+    val name: String,
+    /** "openai" = OpenAI-compatible /chat/completions, "gemini" = Gemini-compatible API. */
+    val protocol: String = "openai",
+    val baseUrl: String = "",
+    val model: String = "",
+    val models: List<String> = emptyList(),
+)
+
 data class Settings(
-    val model: String = "gemini-2.5-flash",
+    val model: String = DEFAULT_GEMINI_MODEL,
     val userName: String = "Boss",
     val voiceReplies: Boolean = true,
     /** 0 = natural TTS voice, 1 = full Deep-Vocal chassis warp. */
@@ -23,14 +37,40 @@ data class Settings(
     val replyStyle: String = "balanced",
     /** Number of previous messages sent to the model as context. */
     val historyLimit: Int = 24,
+    /** Extra user directives appended to the system prompt. */
+    val extraInstructions: String = "",
+    /** Additional model providers; keys live in SecretStore under provider_key_<id>. */
+    val customProviders: List<CustomProvider> = emptyList(),
+    /** PROVIDER_GEMINI or a CustomProvider id. */
+    val activeProviderId: String = PROVIDER_GEMINI,
+    /** Floating companion settings. */
+    val companionEnabled: Boolean = true,
+    val companionId: String = "pikachu",
+    /** Empty = use the species name. */
+    val companionName: String = "",
+    /** Scale multiplier 0.75..1.4. */
+    val companionSize: Float = 1f,
+    val companionChatter: Boolean = true,
+    val companionBond: Int = 0,
+    /** Normalised position on screen (0..1). */
+    val companionX: Float = 0.76f,
+    val companionY: Float = 0.60f,
 )
 
 val GEMINI_MODELS = listOf(
+    "gemini-3.8-flash",
     "gemini-2.5-flash",
     "gemini-2.5-pro",
     "gemini-2.5-flash-lite",
+)
+
+/** Retired model ids that older installs may still have stored. */
+val DEPRECATED_GEMINI_MODELS = setOf(
     "gemini-2.0-flash",
     "gemini-2.0-flash-lite",
+    "gemini-1.5-flash",
+    "gemini-1.5-pro",
+    "gemini-1.5-flash-8b",
 )
 
 val SPEECH_LANGS = listOf(
@@ -48,6 +88,11 @@ val REPLY_STYLES = listOf(
     "concise" to "CONCISE",
     "balanced" to "BALANCED",
     "detailed" to "DETAILED",
+)
+
+val PROVIDER_PROTOCOLS = listOf(
+    "openai" to "OPENAI-COMPATIBLE",
+    "gemini" to "GEMINI-COMPATIBLE",
 )
 
 data class ToolEvent(

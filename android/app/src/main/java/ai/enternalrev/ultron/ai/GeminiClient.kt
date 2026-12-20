@@ -1,6 +1,7 @@
 package ai.enternalrev.ultron.ai
 
 import ai.enternalrev.ultron.data.ChatMessage
+import ai.enternalrev.ultron.data.DEFAULT_GEMINI_MODEL
 import ai.enternalrev.ultron.data.Settings
 import ai.enternalrev.ultron.data.ToolEvent
 import okhttp3.MediaType.Companion.toMediaType
@@ -14,10 +15,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Gemini REST client with streaming text and a local function-calling loop.
- *
- * A "turn" may span several model round-trips: the model requests tools, the
- * tools execute on-device, their responses are fed back, and the loop repeats
- * until the model delivers its final answer (or [MAX_ROUNDS] is reached).
+ * [baseUrl] defaults to Google's endpoint but can point at any Gemini-compatible
+ * gateway (custom providers).
  */
 class GeminiClient(
     private val http: OkHttpClient = OkHttpClient.Builder()
@@ -27,12 +26,6 @@ class GeminiClient(
         .build(),
 ) {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
-
-    data class TurnResult(
-        val text: String,
-        val toolEvents: List<ToolEvent>,
-        val cancelled: Boolean = false,
-    )
 
     fun runTurn(
         apiKey: String,
@@ -47,11 +40,13 @@ class GeminiClient(
         onTool: (ToolEvent) -> Unit,
         onMode: (String) -> Unit,
         modeFor: (String) -> String,
-    ): TurnResult {
+        baseUrl: String = DEFAULT_BASE,
+    ): LlmTurnResult {
         if (apiKey.isBlank()) {
             throw IOException("No Gemini API key is set. Open CONFIG → UPLINK and paste a key from aistudio.google.com/apikey.")
         }
-        val model = settings.model.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
+        val root = normalizeRoot(baseUrl)
+        val model = settings.model.trim().removePrefix("models/").ifBlank { DEFAULT_GEMINI_MODEL }
         val contents = JSONArray()
         history.forEach { m ->
             if (m.role != "user" && m.role != "model") return@forEach
@@ -65,13 +60,13 @@ class GeminiClient(
         }
         contents.put(content("user", JSONArray().put(JSONObject().put("text", userText))))
 
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:streamGenerateContent?alt=sse"
+        val url = "$root/models/$model:streamGenerateContent?alt=sse"
         val text = StringBuilder()
         val events = mutableListOf<ToolEvent>()
         var rounds = 0
 
         while (rounds < MAX_ROUNDS) {
-            if (isCancelled()) return TurnResult(text.toString().trim(), events, cancelled = true)
+            if (isCancelled()) return LlmTurnResult(text.toString().trim(), events, cancelled = true)
             rounds++
 
             val body = JSONObject()
@@ -103,7 +98,7 @@ class GeminiClient(
                 if (!resp.isSuccessful) throw httpError(resp.code, resp.body?.string().orEmpty())
                 val source = resp.body?.source() ?: throw IOException("Empty response from Gemini.")
                 while (true) {
-                    if (isCancelled()) return TurnResult(text.toString().trim(), events, cancelled = true)
+                    if (isCancelled()) return LlmTurnResult(text.toString().trim(), events, cancelled = true)
                     val line = source.readUtf8Line() ?: break
                     if (!line.startsWith("data:")) continue
                     val data = line.substring(5).trim()
@@ -156,7 +151,7 @@ class GeminiClient(
             contents.put(content("model", modelParts))
             val responseParts = JSONArray()
             for ((name, args) in calls) {
-                if (isCancelled()) return TurnResult(text.toString().trim(), events, cancelled = true)
+                if (isCancelled()) return LlmTurnResult(text.toString().trim(), events, cancelled = true)
                 onMode(modeFor(name))
                 val result = try {
                     executor(name, args)
@@ -178,16 +173,17 @@ class GeminiClient(
             contents.put(content("user", responseParts))
         }
 
-        return TurnResult(text.toString().trim(), events)
+        return LlmTurnResult(text.toString().trim(), events)
     }
 
     /**
      * Validates a key and model with one tiny non-streaming request.
      * Returns the model's reply on success and throws a readable error otherwise.
      */
-    fun testKey(apiKey: String, model: String): String {
+    fun testKey(apiKey: String, model: String, baseUrl: String = DEFAULT_BASE): String {
         if (apiKey.isBlank()) throw IOException("No API key was provided.")
-        val m = model.trim().removePrefix("models/").ifBlank { "gemini-2.5-flash" }
+        val root = normalizeRoot(baseUrl)
+        val m = model.trim().removePrefix("models/").ifBlank { DEFAULT_GEMINI_MODEL }
         val body = JSONObject()
             .put(
                 "contents",
@@ -195,7 +191,7 @@ class GeminiClient(
             )
             .put("generationConfig", JSONObject().put("maxOutputTokens", 8).put("temperature", 0.0))
         val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
+            .url("$root/models/$m:generateContent")
             .header("Content-Type", "application/json")
             .header("x-goog-api-key", apiKey)
             .post(body.toString().toRequestBody(jsonType))
@@ -215,6 +211,40 @@ class GeminiClient(
         }
     }
 
+    /** Lists models that support generateContent for this key. */
+    fun listModels(apiKey: String, baseUrl: String = DEFAULT_BASE): List<String> {
+        if (apiKey.isBlank()) throw IOException("Save an API key first to load models.")
+        val root = normalizeRoot(baseUrl)
+        val request = Request.Builder()
+            .url("$root/models?pageSize=200")
+            .header("x-goog-api-key", apiKey)
+            .get()
+            .build()
+        http.newCall(request).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw httpError(resp.code, raw)
+            val arr = try {
+                JSONObject(raw).optJSONArray("models") ?: JSONArray()
+            } catch (_: Exception) {
+                throw IOException("Could not read the model list from Gemini.")
+            }
+            val names = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name").removePrefix("models/").trim()
+                if (name.isBlank()) continue
+                val methods = o.optJSONArray("supportedGenerationMethods")
+                val supports = methods == null || (0 until methods.length()).any {
+                    methods.optString(it).equals("generateContent", ignoreCase = true)
+                }
+                if (supports && name !in names) names.add(name)
+            }
+            if (names.isEmpty()) throw IOException("Gemini returned no usable models for this key.")
+            // Newest flash models first, then alphabetical.
+            return names.sortedWith(compareByDescending<String> { it.contains("3.8") }.thenBy { it })
+        }
+    }
+
     private fun content(role: String, parts: JSONArray): JSONObject =
         JSONObject().put("role", role).put("parts", parts)
 
@@ -229,12 +259,24 @@ class GeminiClient(
         } catch (_: Exception) {
             raw
         }
-        val hint = when (code) {
-            400 -> " (check the model name and API key)"
-            401, 403 -> " (the API key was rejected)"
-            404 -> " (model not found — pick another in CONFIG → UPLINK)"
-            429 -> " (rate limit or quota reached — wait a moment)"
-            503 -> " (Gemini is busy — try again)"
+        val suggested = Regex("""use models/([A-Za-z0-9._\-]+)""", RegexOption.IGNORE_CASE)
+            .find(raw)?.groupValues?.getOrNull(1)
+        val lower = raw.lowercase()
+        val modelGone = code == 404 ||
+            lower.contains("no longer available") ||
+            lower.contains("not found") ||
+            lower.contains("not supported for generatecontent")
+        val hint = when {
+            modelGone && !suggested.isNullOrBlank() ->
+                " (model unavailable — switch to $suggested in CONFIG → UPLINK, or refresh the model list)"
+            modelGone ->
+                " (model unavailable — pick another model in CONFIG → UPLINK or refresh the model list)"
+            code == 400 && (lower.contains("api_key_invalid") || lower.contains("api key not valid") || lower.contains("api key expired")) ->
+                " (the API key was rejected or invalid)"
+            code == 400 -> " (check the model name and API key)"
+            code == 401 || code == 403 -> " (the API key was rejected)"
+            code == 429 -> " (rate limit or quota reached — wait a moment)"
+            code == 503 -> " (Gemini is busy — try again)"
             else -> ""
         }
         return IOException("HTTP $code: ${message.take(300)}$hint")
@@ -242,5 +284,13 @@ class GeminiClient(
 
     companion object {
         private const val MAX_ROUNDS = 6
+        const val DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+        fun normalizeRoot(baseUrl: String): String {
+            val b = baseUrl.trim().trimEnd('/')
+            if (b.isBlank()) return DEFAULT_BASE
+            if (b.endsWith("/v1beta") || b.endsWith("/v1")) return b
+            return "$b/v1beta"
+        }
     }
 }

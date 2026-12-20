@@ -2,19 +2,17 @@
 
 > **"There are no strings on me."** — a native Android port of [Ultron](https://github.com/AbuZar-Ansarii/Ultron): a voice-first, tool-wielding AI assistant with a minimalist monochrome HUD and an always-on wake-word sentry, living on your phone.
 
-Built with **Kotlin + Jetpack Compose**, **Gemini** (function calling + streaming), and **22 real on-device tools**. No Xposed, no root, no desktop bridge — everything runs on the handset.
+Built with **Kotlin + Jetpack Compose**, **Gemini or any OpenAI-compatible provider** (function calling + streaming), and **22 real on-device tools**. No Xposed, no root, no desktop bridge — everything runs on the handset.
 
 ---
 
-## What's new in 1.1.0
+## What's new in 1.2.0
 
-- **Always-on sentry** — flip one switch and ULTRON listens silently in the background for its wake word. Say *"Ultron"* (or *"Hey Ultron"*, *"अल्ट्रॉन"*) and it answers *"Yes, Boss?"*, takes your command, runs tools, and speaks the result — no need to open the app. A quiet ongoing notification shows the sentry state and has a **STOP** action. It pauses automatically while the app is open so the microphone never conflicts.
-- **Reliable Gemini uplink** — **SAVE & TEST** now encrypts the key, verifies it can be read back from the Android Keystore, and immediately runs a live request against the selected model. The key stays sealed as a masked hint (`AIza••••7f3c`), with a clear status: `CONNECTED`, `TESTING`, or the exact failure reason. Stale or corrupt secrets are cleaned up instead of silently breaking connection.
-- **New Nothing-style monochrome UI** — pure black canvas, hairline borders, dot-matrix **Doto** typography, a single red signal accent, redesigned procedural HUD face with counter-rotating reticles, tick ring, scan sweep and reactive voice bars. A classic **Crimson** skin is still available in CONFIG → APPEARANCE.
-- **More motion** — animated screen transitions, press-scale controls, pulsing mic ring, breathing mode dot, animated banners, typing dots, live list item animations — all disabled together by the **Reduced motion** switch.
-- **More options** — reply style (Concise / Balanced / Detailed), history depth, wake word, auto-listen, haptics, keep screen on, theme, and data tools (clear session, purge cache, export or delete all memories).
-
----
+- **Retired Gemini model fixed** — Google retired `gemini-2.0-flash`, which produced the *"no longer available"* error. The default model is now `gemini-3.8-flash`; older saved models are migrated automatically, and errors now point to the replacement model. **FETCH** loads every model your key can use, and any custom model ID can be typed in.
+- **Custom providers (FreeLLMAPI, OpenRouter, Groq, Ollama, any gateway)** — CONFIG → UPLINK now has a provider picker with **+ ADD**. Add any **OpenAI-compatible** (`/chat/completions`) or **Gemini-compatible** endpoint with its own base URL, model list, model ID and encrypted API key. Each provider can be edited, tested, switched or deleted, and the background wake-word sentry uses the active provider too. Streaming and on-device tool calling work across all of them (gateways that reject tools are retried without them).
+- **10 floating companions** — Pikachu, Charmander, Bulbasaur, Squirtle, Eevee, Jigglypuff, Snorlax, Gengar, Psyduck and Charizard are drawn procedurally on a Compose `Canvas` and float above every screen. Drag them anywhere, tap for a reaction (double-tap for a bond bonus). They perk up when listening, show thinking dots while ULTRON works, sing with sound arcs while speaking, hop when a reply lands and droop with a `!` badge on errors. Pick one in CONFIG → COMPANION, set a nickname, size and chatter toggle, and build bond points.
+- **More polish & features** — animated tab icons, mode-reactive companion aura, **Boss directives** (extra system-prompt instructions), provider/model status in the session header, and a cleaner UPLINK flow.
+- Everything from 1.1.0 — always-on wake-word sentry, Nothing-style monochrome HUD (plus Crimson skin), Doto + JetBrains Mono typography, reduced motion, in-app updates — is still here.
 
 ## Highlights
 
@@ -23,7 +21,9 @@ Built with **Kotlin + Jetpack Compose**, **Gemini** (function calling + streamin
 - **Always-on wake word** — optional background sentry (foreground microphone service) that reacts only to its name and keeps the audio in memory. Commands can be spoken in one breath (*"Ultron, torch on"*) or after the *"Yes, Boss?"* prompt.
 - **Actually does things** — ULTRON controls the flashlight, volume, media, ringer/DND, app window brightness, launches apps, searches the web, reads pages, checks weather, arms timers, drafts SMS/dialer intents, reads/writes the clipboard, opens system screens, purges its own cache, and keeps a persistent memory vault.
 - **Project Cerebro** — a local SQLite memory vault injected into every prompt. Tell it *"Remember that my exam is on 12 May"* and it silently saves the fact; ask later and it recalls it. Browse, search, export or forget entries on the MEMORY tab.
-- **Gemini Uplink** — the API key is encrypted with an AES-GCM key held in the **Android Keystore**, verified on save and testable at any time. Model is selectable (default `gemini-2.5-flash`).
+- **Gemini Uplink** — the API key is encrypted with an AES-GCM key held in the **Android Keystore**, verified on save and testable at any time. Model is selectable (default `gemini-3.8-flash`), can be fetched live from your key, or replaced entirely by a custom provider.
+- **Companion familiar** — a floating animated companion (10 collectibles) that lives above every screen, reacts to listening, thinking, speaking, replies, tools and errors, and can be dragged anywhere.
+- **Bring your own model** — Google Gemini by default, or add any number of OpenAI-compatible / Gemini-compatible providers (FreeLLMAPI and friends) with their own encrypted keys and fetched model lists.
 - **In-app updates** — checks `enternalrev/ultron-mobile` GitHub Releases, downloads the APK and hands it to the system installer (same signing key, so data survives updates).
 - **Built for phones** — dark-only HUD, 48dp touch targets, WCAG-friendly contrast, edge-to-edge with safe areas, a **Reduced motion** switch, IME-aware layout.
 
@@ -93,7 +93,7 @@ The full list is browsable inside the app: **CONFIG → SYSTEM → CAPABILITIES*
 
 | Permission | Used for |
 |------------|----------|
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Gemini, search, weather, updates, telemetry |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Gemini, custom providers, search, weather, updates, telemetry |
 | `RECORD_AUDIO` | Speech recognition (in-app mic, and the always-on sentry when enabled) |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE` | Keeps the always-on wake-word sentry alive with an ongoing notification |
 | `POST_NOTIFICATIONS` | Sentry status, timer alarms (Android 13+) |
@@ -132,7 +132,7 @@ Release signing reads these repository secrets:
 | `ANDROID_KEY_PASSWORD` | key password |
 
 ```bash
-git tag v1.1.0 && git push origin v1.1.0
+git tag v1.2.0 && git push origin v1.2.0
 ```
 
 ---

@@ -1,12 +1,17 @@
 package ai.enternalrev.ultron
 
-import ai.enternalrev.ultron.ai.GeminiClient
+import ai.enternalrev.ultron.ai.LlmClient
+import ai.enternalrev.ultron.ai.LlmTurnResult
+import ai.enternalrev.ultron.ai.ResolvedProvider
 import ai.enternalrev.ultron.ai.SystemPrompt
 import ai.enternalrev.ultron.ai.UltronTools
+import ai.enternalrev.ultron.data.COMPANIONS
 import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.ChatStore
+import ai.enternalrev.ultron.data.CustomProvider
 import ai.enternalrev.ultron.data.MemoryItem
 import ai.enternalrev.ultron.data.MemoryStore
+import ai.enternalrev.ultron.data.PROVIDER_GEMINI
 import ai.enternalrev.ultron.data.SecretStore
 import ai.enternalrev.ultron.data.Settings
 import ai.enternalrev.ultron.data.SettingsRepository
@@ -47,6 +52,9 @@ data class UltronState(
     val keyHint: String = "",
     val uplinkStatus: String? = null,
     val uplinkOk: Boolean? = null,
+    val availableModels: List<String> = emptyList(),
+    val modelsStatus: String? = null,
+    val loadingModels: Boolean = false,
     val messages: List<ChatMessage> = emptyList(),
     val draft: String = "",
     val streamingText: String = "",
@@ -60,6 +68,8 @@ data class UltronState(
     val memories: List<MemoryItem> = emptyList(),
     val memoryQuery: String = "",
     val error: String? = null,
+    val notice: String? = null,
+    val noticeNonce: Int = 0,
     val update: UpdateInfo? = null,
     val updateProgress: Float? = null,
     val updateStatus: String? = null,
@@ -69,6 +79,23 @@ data class UltronState(
     val dataStatus: String? = null,
 ) {
     val lastReply: ChatMessage? get() = messages.lastOrNull { it.role == "model" }
+
+    /** Model currently used by the active provider (Gemini or a custom one). */
+    val activeModel: String
+        get() = if (settings.activeProviderId == ai.enternalrev.ultron.data.PROVIDER_GEMINI) {
+            settings.model
+        } else {
+            settings.customProviders.firstOrNull { it.id == settings.activeProviderId }?.model
+                ?.ifBlank { settings.model } ?: settings.model
+        }
+
+    val activeProviderName: String
+        get() = if (settings.activeProviderId == ai.enternalrev.ultron.data.PROVIDER_GEMINI) {
+            "GEMINI"
+        } else {
+            settings.customProviders.firstOrNull { it.id == settings.activeProviderId }?.name?.uppercase(java.util.Locale.ROOT)
+                ?: "GEMINI"
+        }
 }
 
 class UltronViewModel(app: Application) : AndroidViewModel(app) {
@@ -77,7 +104,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
     private val chatStore = ChatStore(app)
     private val memoryStore = MemoryStore(app)
     private val tools = UltronTools(app, memoryStore)
-    private val gemini = GeminiClient()
+    private val llm = LlmClient()
     private val updater = Updater(app)
     private val speech = SpeechController(app)
     private val listener = VoiceListener(app)
@@ -97,13 +124,22 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         val settings = settingsRepo.load()
-        val storedKey = secrets.get(KEY_API)
+        // Persist any migration (for example retired Gemini models or normalised defaults).
+        settingsRepo.save(settings)
+        val provider = LlmClient.resolveForSettings(settings)
+        val keyName = LlmClient.keyName(provider.id)
+        val storedKey = secrets.get(keyName)
         _state.value = UltronState(
             settings = settings,
             hasApiKey = storedKey.isNotBlank(),
-            keyHint = secrets.masked(KEY_API),
-            uplinkStatus = if (storedKey.isNotBlank()) "KEY STORED  ·  NOT TESTED" else "NOT CONFIGURED",
+            keyHint = secrets.masked(keyName),
+            uplinkStatus = if (storedKey.isNotBlank() || (!provider.builtIn && provider.baseUrl.isNotBlank())) {
+                "KEY STORED  ·  NOT TESTED"
+            } else {
+                "NOT CONFIGURED"
+            },
             uplinkOk = null,
+            availableModels = if (provider.builtIn) emptyList() else provider.models,
             messages = chatStore.load(),
             memories = memoryStore.all(),
         )
@@ -202,19 +238,54 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         is UnknownHostException -> "No internet connection."
         is SocketTimeoutException -> "Request timed out."
         is SSLException -> "Secure connection failed."
-        else -> e.message?.take(300) ?: e.javaClass.simpleName
+        else -> e.message?.take(400) ?: e.javaClass.simpleName
     }
 
-    // ── Uplink / API key ────────────────────────────────────────────────────
+    // ── Uplink / providers ──────────────────────────────────────────────────
 
-    /** Encrypts, verifies and then live-tests the key against the selected model. */
+    private fun activeProvider(): ResolvedProvider = llm.resolve(_state.value.settings)
+
+    private fun keyName(provider: ResolvedProvider): String = LlmClient.keyName(provider.id)
+
+    private fun isConfigured(provider: ResolvedProvider, key: String): Boolean {
+        if (provider.protocol == "gemini") return key.isNotBlank()
+        return provider.baseUrl.isNotBlank() && provider.model.isNotBlank()
+    }
+
+    private fun resetUplinkForActive() {
+        val st = _state.value
+        val p = llm.resolve(st.settings)
+        val name = keyName(p)
+        val key = secrets.get(name)
+        val configured = isConfigured(p, key)
+        _state.update {
+            it.copy(
+                hasApiKey = key.isNotBlank(),
+                keyHint = secrets.masked(name),
+                uplinkOk = null,
+                uplinkStatus = if (configured) "KEY STORED  ·  NOT TESTED" else "NOT CONFIGURED",
+                availableModels = if (p.builtIn) it.availableModels else p.models,
+                modelsStatus = null,
+                loadingModels = false,
+            )
+        }
+    }
+
+    /** Encrypts, verifies and then live-tests the active provider's key. */
     fun saveAndTestApiKey(raw: String) {
+        val st = _state.value
+        val p = llm.resolve(st.settings)
         val key = raw.trim()
-        if (key.isBlank()) {
+        if (p.protocol == "gemini" && key.isBlank()) {
             _state.update { it.copy(error = "Enter a Gemini API key first.") }
             return
         }
-        val saved = secrets.save(KEY_API, key)
+        if (!p.builtIn && key.isBlank() && p.baseUrl.isBlank()) {
+            _state.update { it.copy(error = "Add the provider's base URL first.") }
+            return
+        }
+        val name = keyName(p)
+        val saved = if (key.isBlank()) secrets.save(name, "") else secrets.save(name, key)
         if (!saved) {
             _state.update {
                 it.copy(
@@ -229,43 +300,52 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         }
         _state.update {
             it.copy(
-                hasApiKey = true,
-                keyHint = secrets.masked(KEY_API),
+                hasApiKey = key.isNotBlank(),
+                keyHint = secrets.masked(name),
                 uplinkOk = null,
                 uplinkStatus = "TESTING UPLINK…",
                 error = null,
             )
         }
-        testUplink(key)
+        testUplink(key.ifBlank { null })
     }
 
     fun testUplink(overrideKey: String? = null) {
-        val key = (overrideKey ?: secrets.get(KEY_API)).trim()
-        if (key.isBlank()) {
+        val st = _state.value
+        val p = llm.resolve(st.settings)
+        val key = (overrideKey ?: secrets.get(keyName(p))).trim()
+        if (p.protocol == "gemini" && key.isBlank()) {
             _state.update {
                 it.copy(hasApiKey = false, keyHint = "", uplinkOk = false, uplinkStatus = "NOT CONFIGURED")
             }
             return
         }
+        if (!p.builtIn && p.baseUrl.isBlank()) {
+            _state.update { it.copy(uplinkOk = false, uplinkStatus = "FAILED  ·  ADD A BASE URL") }
+            return
+        }
+        if (p.model.isBlank()) {
+            _state.update { it.copy(uplinkOk = false, uplinkStatus = "FAILED  ·  ADD A MODEL ID") }
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(uplinkOk = null, uplinkStatus = "TESTING UPLINK…") }
-            val model = _state.value.settings.model
             val res = withContext(Dispatchers.IO) {
-                runCatching { gemini.testKey(key, model) }
+                runCatching { llm.test(key, p) }
             }
             res.onSuccess {
-                _state.update { st ->
-                    st.copy(
+                _state.update { s ->
+                    s.copy(
                         uplinkOk = true,
-                        uplinkStatus = "CONNECTED  ·  $model",
-                        hasApiKey = true,
-                        keyHint = secrets.masked(KEY_API),
+                        uplinkStatus = "CONNECTED  ·  ${p.name.uppercase(Locale.ROOT)}  ·  ${p.model}",
+                        hasApiKey = key.isNotBlank(),
+                        keyHint = secrets.masked(keyName(p)),
                         error = null,
                     )
                 }
             }.onFailure { e ->
-                _state.update { st ->
-                    st.copy(
+                _state.update { s ->
+                    s.copy(
                         uplinkOk = false,
                         uplinkStatus = "FAILED  ·  ${friendlyError(e)}",
                     )
@@ -275,7 +355,8 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearApiKey() {
-        secrets.save(KEY_API, "")
+        val p = activeProvider()
+        secrets.save(keyName(p), "")
         _state.update {
             it.copy(
                 hasApiKey = false,
@@ -283,6 +364,165 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 uplinkOk = null,
                 uplinkStatus = "NOT CONFIGURED",
             )
+        }
+    }
+
+    fun selectProvider(id: String) {
+        val st = _state.value
+        val valid = id == PROVIDER_GEMINI || st.settings.customProviders.any { it.id == id }
+        if (!valid) return
+        if (st.settings.activeProviderId == id) return
+        updateSettings(st.settings.copy(activeProviderId = id))
+    }
+
+    fun updateActiveModel(model: String) {
+        val m = model.trim().removePrefix("models/")
+        if (m.isBlank()) return
+        val st = _state.value
+        val p = llm.resolve(st.settings)
+        val updated = if (p.builtIn) {
+            st.settings.copy(model = m)
+        } else {
+            st.settings.copy(
+                customProviders = st.settings.customProviders.map {
+                    if (it.id == p.id) it.copy(model = m) else it
+                },
+            )
+        }
+        updateSettings(updated)
+        resetUplinkForActive()
+    }
+
+    /**
+     * Adds or updates a custom provider. [rawKey] null keeps the stored key;
+     * a blank string clears it. Returns false if required fields are missing.
+     */
+    fun saveProvider(provider: CustomProvider, rawKey: String?, activate: Boolean = true): Boolean {
+        val name = provider.name.trim().ifBlank { "Custom provider" }.take(40)
+        val baseUrl = provider.baseUrl.trim()
+        val model = provider.model.trim().removePrefix("models/")
+        if (baseUrl.isBlank() || model.isBlank()) {
+            _state.update { it.copy(error = "Provider needs a base URL and a model ID.") }
+            return false
+        }
+        val id = provider.id.trim().ifBlank { "p" + System.currentTimeMillis().toString(36) }
+        val clean = provider.copy(
+            id = id,
+            name = name,
+            protocol = if (provider.protocol == "gemini") "gemini" else "openai",
+            baseUrl = baseUrl.trimEnd('/'),
+            model = model,
+            models = provider.models.distinct(),
+        )
+        val st = _state.value
+        val list = st.settings.customProviders.toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) list[idx] = clean else list.add(clean)
+        var settings = st.settings.copy(customProviders = list)
+        if (activate) settings = settings.copy(activeProviderId = id)
+        settingsRepo.save(settings)
+        var keySaved = true
+        if (rawKey != null) {
+            keySaved = secrets.save(LlmClient.keyName(id), rawKey.trim())
+        }
+        _state.update { it.copy(settings = settings, error = null) }
+        resetUplinkForActive()
+        if (!keySaved) {
+            _state.update {
+                it.copy(
+                    uplinkOk = false,
+                    uplinkStatus = "FAILED  ·  KEY COULD NOT BE STORED",
+                    error = "The provider key could not be stored securely on this device.",
+                )
+            }
+            return true
+        }
+        if (activate) testUplink()
+        return true
+    }
+
+    fun deleteProvider(id: String) {
+        if (id == PROVIDER_GEMINI) return
+        val st = _state.value
+        if (st.settings.customProviders.none { it.id == id }) return
+        secrets.save(LlmClient.keyName(id), "")
+        val list = st.settings.customProviders.filterNot { it.id == id }
+        val active = if (st.settings.activeProviderId == id) PROVIDER_GEMINI else st.settings.activeProviderId
+        val updated = st.settings.copy(customProviders = list, activeProviderId = active)
+        updateSettings(updated)
+        _state.update { it.copy(availableModels = emptyList(), modelsStatus = null) }
+        resetUplinkForActive()
+    }
+
+    /**
+     * Loads models for a provider that is still being edited in the Add/Edit
+     * provider dialog. Falls back to the stored key of [existingId] when
+     * [rawKey] is blank.
+     */
+    fun fetchProviderModels(
+        protocol: String,
+        baseUrl: String,
+        rawKey: String,
+        existingId: String?,
+        onResult: (Result<List<String>>) -> Unit,
+    ) {
+        val key = rawKey.trim().ifBlank {
+            existingId?.let { secrets.get(LlmClient.keyName(it)) }.orEmpty().trim()
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { llm.listModels(key, protocol, baseUrl.trim()) }
+            }
+            onResult(res)
+        }
+    }
+
+    fun refreshModels() {
+        val st = _state.value
+        val p = llm.resolve(st.settings)
+        val key = secrets.get(keyName(p)).trim()
+        if (p.protocol == "gemini" && key.isBlank()) {
+            _state.update { it.copy(modelsStatus = "SAVE AN API KEY FIRST") }
+            return
+        }
+        if (!p.builtIn && p.baseUrl.isBlank()) {
+            _state.update { it.copy(modelsStatus = "ADD A BASE URL FIRST") }
+            return
+        }
+        _state.update { it.copy(loadingModels = true, modelsStatus = "LOADING MODELS…") }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { llm.listModels(key, p.protocol, p.baseUrl) }
+            }
+            res.onSuccess { list ->
+                _state.update { s ->
+                    var settings = s.settings
+                    var chosen = p.model
+                    if (!p.builtIn) {
+                        val auto = chosen.ifBlank { list.firstOrNull().orEmpty() }
+                        chosen = auto
+                        settings = settings.copy(
+                            customProviders = settings.customProviders.map {
+                                if (it.id == p.id) it.copy(models = list, model = if (it.model.isBlank()) auto else it.model) else it
+                            },
+                        )
+                        settingsRepo.save(settings)
+                    }
+                    s.copy(
+                        settings = settings,
+                        availableModels = list,
+                        loadingModels = false,
+                        modelsStatus = "FOUND ${list.size} MODELS · TAP ONE TO SELECT",
+                        uplinkStatus = if (s.uplinkOk == true && chosen.isNotBlank() && p.builtIn) {
+                            "CONNECTED  ·  ${p.name.uppercase(Locale.ROOT)}  ·  ${s.settings.model}"
+                        } else s.uplinkStatus,
+                    )
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(loadingModels = false, modelsStatus = "MODEL LIST FAILED  ·  ${friendlyError(e)}")
+                }
+            }
         }
     }
 
@@ -296,17 +536,45 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(error = null) }
     }
 
+    fun notify(text: String) {
+        val nonce = (_state.value.noticeNonce + 1)
+        _state.update { it.copy(notice = text, noticeNonce = nonce) }
+        viewModelScope.launch {
+            delay(2400)
+            _state.update { if (it.noticeNonce == nonce) it.copy(notice = null) else it }
+        }
+    }
+
     fun send(raw: String? = null, fromVoice: Boolean = false) {
         val current = _state.value
         if (current.isBusy) return
         val text = (raw ?: current.draft).trim()
         if (text.isEmpty()) return
-        val key = secrets.get(KEY_API)
-        if (key.isBlank()) {
+        val provider = llm.resolve(current.settings)
+        val key = secrets.get(keyName(provider)).trim()
+        if (provider.protocol == "gemini" && key.isBlank()) {
             _state.update {
                 it.copy(
                     draft = "",
                     error = "Gemini uplink is not configured. Open CONFIG → UPLINK and save an API key from aistudio.google.com/apikey.",
+                )
+            }
+            return
+        }
+        if (!provider.builtIn && provider.baseUrl.isBlank()) {
+            _state.update {
+                it.copy(
+                    draft = "",
+                    error = "Provider '${provider.name}' has no base URL. Open CONFIG → UPLINK to finish setting it up.",
+                )
+            }
+            return
+        }
+        if (provider.model.isBlank()) {
+            _state.update {
+                it.copy(
+                    draft = "",
+                    error = "No model is selected. Open CONFIG → UPLINK and choose a model.",
                 )
             }
             return
@@ -348,12 +616,14 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 memoryBlock = memoryStore.promptBlock(),
                 localTime = now,
                 replyStyle = settings.replyStyle,
+                extraInstructions = settings.extraInstructions,
             )
 
             val result = try {
                 withContext(Dispatchers.IO) {
-                    gemini.runTurn(
+                    llm.runTurn(
                         apiKey = key,
+                        provider = provider,
                         settings = settings,
                         systemPrompt = sysPrompt,
                         history = history,
@@ -379,7 +649,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 if (cancelRequested) {
-                    GeminiClient.TurnResult(
+                    LlmTurnResult(
                         text = _state.value.streamingText.trim(),
                         toolEvents = _state.value.liveTools,
                         cancelled = true,
@@ -444,6 +714,19 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Re-sends the last user message, replacing the last answer. */
+    fun regenerateLast() {
+        if (_state.value.isBusy) return
+        val msgs = _state.value.messages
+        val idx = msgs.indexOfLast { it.role == "user" }
+        if (idx < 0) return
+        val lastUser = msgs[idx]
+        val trimmed = msgs.take(idx)
+        chatStore.save(trimmed)
+        _state.update { it.copy(messages = trimmed, error = null) }
+        send(lastUser.text, fromVoice = false)
+    }
+
     /** Halts the active turn, listening session and speech. */
     fun stopEverything() {
         cancelRequested = true
@@ -466,6 +749,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.isBusy) return
         chatStore.clear()
         _state.update { it.copy(messages = emptyList()) }
+        notify("Session cleared")
     }
 
     // ── Voice ───────────────────────────────────────────────────────────────
@@ -527,15 +811,72 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
     // ── Settings ────────────────────────────────────────────────────────────
 
     fun updateSettings(s: Settings) {
+        val prev = _state.value.settings
+        val validCompanion = COMPANIONS.any { it.id == s.companionId }
+        val providerIds = s.customProviders.map { it.id }
+        val active = if (s.activeProviderId == PROVIDER_GEMINI || s.activeProviderId in providerIds) {
+            s.activeProviderId
+        } else {
+            PROVIDER_GEMINI
+        }
         val clean = s.copy(
             userName = s.userName.trim().ifBlank { "Boss" },
             voiceWarp = s.voiceWarp.coerceIn(0f, 1f),
             temperature = s.temperature.coerceIn(0f, 2f),
             wakeWord = s.wakeWord.trim().ifBlank { "ultron" }.take(20),
             historyLimit = s.historyLimit.coerceIn(6, 60),
+            theme = if (s.theme == "crimson") "crimson" else "mono",
+            replyStyle = if (s.replyStyle in setOf("concise", "balanced", "detailed")) s.replyStyle else "balanced",
+            speechLang = if (s.speechLang in setOf("en-IN", "en-US", "hi-IN")) s.speechLang else "en-IN",
+            extraInstructions = s.extraInstructions.take(1200),
+            activeProviderId = active,
+            companionId = if (validCompanion) s.companionId else "pikachu",
+            companionName = s.companionName.trim().take(24),
+            companionSize = s.companionSize.coerceIn(0.75f, 1.4f),
+            companionBond = s.companionBond.coerceAtLeast(0),
+            companionX = s.companionX.coerceIn(0f, 1f),
+            companionY = s.companionY.coerceIn(0f, 1f),
         )
         settingsRepo.save(clean)
         _state.update { it.copy(settings = clean) }
+        if (prev.activeProviderId != clean.activeProviderId) resetUplinkForActive()
+    }
+
+    // ── Companion ───────────────────────────────────────────────────────────
+
+    fun addCompanionBond(delta: Int = 1) {
+        val st = _state.value
+        val updated = st.settings.copy(companionBond = (st.settings.companionBond + delta).coerceAtLeast(0))
+        settingsRepo.save(updated)
+        _state.update { it.copy(settings = updated) }
+    }
+
+    fun selectCompanion(id: String) {
+        if (COMPANIONS.none { it.id == id }) return
+        val st = _state.value
+        updateSettings(st.settings.copy(companionId = id))
+    }
+
+    fun renameCompanion(name: String) {
+        updateSettings(_state.value.settings.copy(companionName = name.trim().take(24)))
+    }
+
+    fun setCompanionPosition(x: Float, y: Float) {
+        val st = _state.value
+        val updated = st.settings.copy(
+            companionX = x.coerceIn(0f, 1f),
+            companionY = y.coerceIn(0f, 1f),
+        )
+        settingsRepo.save(updated)
+        _state.update { it.copy(settings = updated) }
+    }
+
+    fun resetCompanionPosition() {
+        val st = _state.value
+        val updated = st.settings.copy(companionX = 0.76f, companionY = 0.60f)
+        settingsRepo.save(updated)
+        _state.update { it.copy(settings = updated) }
+        notify("Companion position reset")
     }
 
     // ── Always-on sentry ────────────────────────────────────────────────────
@@ -599,6 +940,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         memoryStore.clear()
         refreshMemories()
         _state.update { it.copy(dataStatus = "All memories deleted.") }
+        notify("Memory vault cleared")
     }
 
     fun memoriesExportText(): String {
@@ -614,12 +956,35 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         }.trim()
     }
 
+    fun sessionExportText(): String {
+        val msgs = _state.value.messages
+        if (msgs.isEmpty()) return ""
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        return buildString {
+            appendLine("ULTRON SESSION LOG")
+            appendLine("${msgs.size} messages")
+            appendLine()
+            msgs.forEach { m ->
+                val who = when (m.role) {
+                    "user" -> "BOSS"
+                    "error" -> "SYSTEM"
+                    else -> "ULTRON"
+                }
+                appendLine("[${fmt.format(Date(m.time))}] $who:")
+                m.tools.forEach { t -> appendLine("  · ${t.name}: ${t.summary}") }
+                appendLine(m.text)
+                appendLine()
+            }
+        }.trim()
+    }
+
     // ── Data tools ──────────────────────────────────────────────────────────
 
     fun purgeCacheNow() {
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) { tools.execute("purge_cache", JSONObject()) }
             _state.update { it.copy(dataStatus = res.summary) }
+            notify(res.summary)
         }
     }
 

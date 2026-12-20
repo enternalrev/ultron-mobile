@@ -9,3 +9,16 @@ HUD were re-imagined from scratch for the Android platform.
 Bundled fonts (SIL Open Font License 1.1, see licenses/):
   - Doto — The Doto Project Authors (https://github.com/oliverlalan/Doto)
   - JetBrains Mono — JetBrains s.r.o.
+
+Floating companions:
+  The ten companion characters are original procedural Canvas drawings
+  inspired by the Pokémon franchise. Pokémon and all related names are
+  trademarks of Nintendo, Creatures Inc. and GAME FREAK inc. This project
+  is a non-commercial fan homage and is not affiliated with or endorsed
+  by them.
+
+Custom providers:
+  ULTRON can connect to third-party OpenAI-compatible or Gemini-compatible
+  endpoints configured by the user. API keys are stored only on the device
+  (encrypted with Android Keystore) and sent only to the provider the user
+  selects.

@@ -2,6 +2,8 @@ package ai.enternalrev.ultron.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 
 class SettingsRepository(context: Context) {
     private val prefs: SharedPreferences =
@@ -9,23 +11,46 @@ class SettingsRepository(context: Context) {
 
     fun load(): Settings {
         val d = Settings()
+        val storedModel = prefs.getString("model", d.model)?.trim().orEmpty()
+        val model = when {
+            storedModel.isBlank() -> DEFAULT_GEMINI_MODEL
+            storedModel in DEPRECATED_GEMINI_MODELS -> DEFAULT_GEMINI_MODEL
+            else -> storedModel
+        }
+        val storedTheme = prefs.getString("theme", d.theme) ?: d.theme
+        val theme = if (storedTheme == "crimson") "crimson" else "mono"
+        val storedStyle = prefs.getString("reply_style", d.replyStyle) ?: d.replyStyle
+        val replyStyle = if (storedStyle in setOf("concise", "balanced", "detailed")) storedStyle else "balanced"
+        val storedLang = prefs.getString("speech_lang", d.speechLang) ?: d.speechLang
+        val speechLang = if (storedLang in setOf("en-IN", "en-US", "hi-IN")) storedLang else "en-IN"
         return Settings(
-            model = prefs.getString("model", d.model) ?: d.model,
+            model = model,
             userName = prefs.getString("user_name", d.userName) ?: d.userName,
             voiceReplies = prefs.getBoolean("voice_replies", d.voiceReplies),
             voiceWarp = prefs.getFloat("voice_warp", d.voiceWarp).coerceIn(0f, 1f),
-            speechLang = prefs.getString("speech_lang", d.speechLang) ?: d.speechLang,
+            speechLang = speechLang,
             reducedMotion = prefs.getBoolean("reduced_motion", d.reducedMotion),
             autoCheckUpdates = prefs.getBoolean("auto_check_updates", d.autoCheckUpdates),
             temperature = prefs.getFloat("temperature", d.temperature).coerceIn(0f, 2f),
-            theme = prefs.getString("theme", d.theme) ?: d.theme,
+            theme = theme,
             alwaysOn = prefs.getBoolean("always_on", d.alwaysOn),
             wakeWord = prefs.getString("wake_word", d.wakeWord) ?: d.wakeWord,
             autoListen = prefs.getBoolean("auto_listen", d.autoListen),
             haptics = prefs.getBoolean("haptics", d.haptics),
             keepScreenOn = prefs.getBoolean("keep_screen_on", d.keepScreenOn),
-            replyStyle = prefs.getString("reply_style", d.replyStyle) ?: d.replyStyle,
+            replyStyle = replyStyle,
             historyLimit = prefs.getInt("history_limit", d.historyLimit).coerceIn(6, 60),
+            extraInstructions = prefs.getString("extra_instructions", d.extraInstructions) ?: d.extraInstructions,
+            customProviders = parseProviders(prefs.getString("custom_providers", null)),
+            activeProviderId = prefs.getString("active_provider", PROVIDER_GEMINI) ?: PROVIDER_GEMINI,
+            companionEnabled = prefs.getBoolean("companion_enabled", d.companionEnabled),
+            companionId = prefs.getString("companion_id", d.companionId) ?: d.companionId,
+            companionName = prefs.getString("companion_name", d.companionName) ?: d.companionName,
+            companionSize = prefs.getFloat("companion_size", d.companionSize).coerceIn(0.75f, 1.4f),
+            companionChatter = prefs.getBoolean("companion_chatter", d.companionChatter),
+            companionBond = prefs.getInt("companion_bond", d.companionBond).coerceAtLeast(0),
+            companionX = prefs.getFloat("companion_x", d.companionX).coerceIn(0f, 1f),
+            companionY = prefs.getFloat("companion_y", d.companionY).coerceIn(0f, 1f),
         )
     }
 
@@ -47,6 +72,59 @@ class SettingsRepository(context: Context) {
             .putBoolean("keep_screen_on", s.keepScreenOn)
             .putString("reply_style", s.replyStyle)
             .putInt("history_limit", s.historyLimit.coerceIn(6, 60))
+            .putString("extra_instructions", s.extraInstructions.take(1200))
+            .putString("custom_providers", encodeProviders(s.customProviders))
+            .putString("active_provider", s.activeProviderId)
+            .putBoolean("companion_enabled", s.companionEnabled)
+            .putString("companion_id", s.companionId)
+            .putString("companion_name", s.companionName.take(24))
+            .putFloat("companion_size", s.companionSize.coerceIn(0.75f, 1.4f))
+            .putBoolean("companion_chatter", s.companionChatter)
+            .putInt("companion_bond", s.companionBond.coerceAtLeast(0))
+            .putFloat("companion_x", s.companionX.coerceIn(0f, 1f))
+            .putFloat("companion_y", s.companionY.coerceIn(0f, 1f))
             .apply()
+    }
+
+    private fun parseProviders(raw: String?): List<CustomProvider> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").trim()
+                if (id.isBlank()) return@mapNotNull null
+                val modelsArr = o.optJSONArray("models")
+                val models = if (modelsArr == null) emptyList() else (0 until modelsArr.length())
+                    .mapNotNull { j -> modelsArr.optString(j).takeIf { it.isNotBlank() } }
+                CustomProvider(
+                    id = id,
+                    name = o.optString("name").ifBlank { "Custom provider" },
+                    protocol = if (o.optString("protocol") == "gemini") "gemini" else "openai",
+                    baseUrl = o.optString("baseUrl"),
+                    model = o.optString("model"),
+                    models = models,
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeProviders(list: List<CustomProvider>): String {
+        val arr = JSONArray()
+        list.forEach { p ->
+            val o = JSONObject()
+                .put("id", p.id)
+                .put("name", p.name)
+                .put("protocol", p.protocol)
+                .put("baseUrl", p.baseUrl)
+                .put("model", p.model)
+            val models = JSONArray()
+            p.models.forEach { models.put(it) }
+            o.put("models", models)
+            arr.put(o)
+        }
+        return arr.toString()
     }
 }
