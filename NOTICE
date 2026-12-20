@@ -22,3 +22,14 @@ Custom providers:
   endpoints configured by the user. API keys are stored only on the device
   (encrypted with Android Keystore) and sent only to the provider the user
   selects.
+
+Screen sharing:
+  Screen sharing uses Android's MediaProjection API only after the user
+  explicitly enables it and approves the system consent prompt. Captured
+  frames are kept in memory only, never written to disk, and are sent only
+  to the model provider the user has configured when the user asks Ultron
+  to look at the screen.
+
+Voice:
+  Ultron's spoken replies use the device's installed Android TTS engines
+  and voices. Voice presets change pitch, rate and cadence locally.

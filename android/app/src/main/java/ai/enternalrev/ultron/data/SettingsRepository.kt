@@ -18,9 +18,11 @@ class SettingsRepository(context: Context) {
             else -> storedModel
         }
         val storedTheme = prefs.getString("theme", d.theme) ?: d.theme
-        val theme = if (storedTheme == "crimson") "crimson" else "mono"
+        val theme = if (storedTheme in THEME_IDS) storedTheme else "mono"
         val storedStyle = prefs.getString("reply_style", d.replyStyle) ?: d.replyStyle
         val replyStyle = if (storedStyle in setOf("concise", "balanced", "detailed")) storedStyle else "balanced"
+        val storedProfile = prefs.getString("voice_profile", d.voiceProfile) ?: d.voiceProfile
+        val voiceProfile = if (storedProfile in VOICE_PROFILE_IDS) storedProfile else d.voiceProfile
         val storedLang = prefs.getString("speech_lang", d.speechLang) ?: d.speechLang
         val speechLang = if (storedLang in setOf("en-IN", "en-US", "hi-IN")) storedLang else "en-IN"
         return Settings(
@@ -28,6 +30,12 @@ class SettingsRepository(context: Context) {
             userName = prefs.getString("user_name", d.userName) ?: d.userName,
             voiceReplies = prefs.getBoolean("voice_replies", d.voiceReplies),
             voiceWarp = prefs.getFloat("voice_warp", d.voiceWarp).coerceIn(0f, 1f),
+            voiceProfile = voiceProfile,
+            voiceEngine = prefs.getString("voice_engine", d.voiceEngine) ?: d.voiceEngine,
+            voiceName = prefs.getString("voice_name", d.voiceName) ?: d.voiceName,
+            voiceHumanize = prefs.getBoolean("voice_humanize", d.voiceHumanize),
+            streamSpeech = prefs.getBoolean("stream_speech", d.streamSpeech),
+            fastMode = prefs.getBoolean("fast_mode", d.fastMode),
             speechLang = speechLang,
             reducedMotion = prefs.getBoolean("reduced_motion", d.reducedMotion),
             autoCheckUpdates = prefs.getBoolean("auto_check_updates", d.autoCheckUpdates),
@@ -60,6 +68,12 @@ class SettingsRepository(context: Context) {
             .putString("user_name", s.userName)
             .putBoolean("voice_replies", s.voiceReplies)
             .putFloat("voice_warp", s.voiceWarp.coerceIn(0f, 1f))
+            .putString("voice_profile", s.voiceProfile)
+            .putString("voice_engine", s.voiceEngine)
+            .putString("voice_name", s.voiceName)
+            .putBoolean("voice_humanize", s.voiceHumanize)
+            .putBoolean("stream_speech", s.streamSpeech)
+            .putBoolean("fast_mode", s.fastMode)
             .putString("speech_lang", s.speechLang)
             .putBoolean("reduced_motion", s.reducedMotion)
             .putBoolean("auto_check_updates", s.autoCheckUpdates)

@@ -79,10 +79,13 @@ class AlwaysOnService : Service() {
                 startForegroundCompat(if (appForeground) "PAUSED — APP IN FOREGROUND" else "STARTING SENTRY…")
                 _running.value = true
                 // Always arm the listener first; pausing afterwards keeps resume() working.
-                wake.start(WakeWordListener.wordsFor(wakeWord))
-                if (appForeground) {
-                    wake.pause()
-                    if (!busy) setStatus("PAUSED — APP IN FOREGROUND")
+                // If a task is mid-flight, leave the wake listener alone until onIdle re-arms it.
+                if (!busy) {
+                    wake.start(WakeWordListener.wordsFor(wakeWord))
+                    if (appForeground) {
+                        wake.pause()
+                        setStatus("PAUSED — APP IN FOREGROUND")
+                    }
                 }
             }
         }
@@ -110,6 +113,10 @@ class AlwaysOnService : Service() {
     private fun onWakeDetected(command: String) {
         if (busy) return
         busy = true
+        try {
+            wake.pause()
+        } catch (_: Exception) {
+        }
         setStatus("WAKE WORD DETECTED")
         val a = agent ?: HeadlessAgent(
             context = this,
@@ -140,13 +147,15 @@ class AlwaysOnService : Service() {
         } catch (_: Exception) {
         }
         agent = null
-        _running.value = false
+        // Persist the off state BEFORE flipping running so observers never see a
+        // transient "stopped but still enabled" state and restart the service.
         try {
             val repo = SettingsRepository(this)
             val s = repo.load()
             if (s.alwaysOn) repo.save(s.copy(alwaysOn = false))
         } catch (_: Exception) {
         }
+        _running.value = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         NotificationManagerCompat.from(this).cancel(NOTIF_ID)
         stopSelf()

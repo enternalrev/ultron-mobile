@@ -15,15 +15,21 @@ import ai.enternalrev.ultron.data.PROVIDER_GEMINI
 import ai.enternalrev.ultron.data.SecretStore
 import ai.enternalrev.ultron.data.Settings
 import ai.enternalrev.ultron.data.SettingsRepository
+import ai.enternalrev.ultron.data.THEME_IDS
 import ai.enternalrev.ultron.data.ToolEvent
+import ai.enternalrev.ultron.data.VOICE_PROFILE_IDS
 import ai.enternalrev.ultron.service.AlwaysOnService
+import ai.enternalrev.ultron.service.ScreenShare
+import ai.enternalrev.ultron.service.ScreenShareService
 import ai.enternalrev.ultron.update.UpdateInfo
 import ai.enternalrev.ultron.update.Updater
 import ai.enternalrev.ultron.voice.SpeechController
 import ai.enternalrev.ultron.voice.VoiceListener
+import ai.enternalrev.ultron.voice.Voices
 import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
@@ -77,6 +83,14 @@ data class UltronState(
     val needNotificationPermission: Boolean = false,
     val alwaysOnRunning: Boolean = false,
     val dataStatus: String? = null,
+    /** Time from sending a command to the finished reply, and to the first streamed token. */
+    val lastLatencyMs: Long? = null,
+    val lastFirstTokenMs: Long? = null,
+    val screenSharing: Boolean = false,
+    val screenShareStatus: String? = null,
+    val ttsEngines: List<Pair<String, String>> = emptyList(),
+    val ttsVoices: List<Pair<String, String>> = emptyList(),
+    val loadingVoices: Boolean = false,
 ) {
     val lastReply: ChatMessage? get() = messages.lastOrNull { it.role == "model" }
 
@@ -121,6 +135,9 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile
     private var cancelRequested = false
     private var autoListenArmed = false
+
+    @Volatile
+    private var appInForeground = true
 
     init {
         val settings = settingsRepo.load()
@@ -200,15 +217,46 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            var wasRunning = false
             AlwaysOnService.running.collect { running ->
+                if (running) wasRunning = true
+                if (!running && wasRunning) {
+                    wasRunning = false
+                    // The sentry either was switched off by the Boss (notification STOP
+                    // persists alwaysOn=false) or was killed by the system. In the latter
+                    // case bring it straight back: it stays on until the Boss turns it off.
+                    val persisted = settingsRepo.load()
+                    if (persisted.alwaysOn) {
+                        runCatching { AlwaysOnService.start(app, persisted.wakeWord, paused = appInForeground) }
+                    }
+                }
                 _state.update { st ->
-                    // If the service was stopped from its notification STOP action,
-                    // reload the persisted flag so CONFIG reflects reality.
-                    val synced = if (!running && st.settings.alwaysOn) settingsRepo.load() else st.settings
+                    val synced = if (!running) settingsRepo.load() else st.settings
                     st.copy(alwaysOnRunning = running, settings = synced)
                 }
             }
         }
+        viewModelScope.launch {
+            ScreenShare.active.collect { active ->
+                _state.update { st ->
+                    st.copy(
+                        screenSharing = active,
+                        screenShareStatus = when {
+                            active -> "SCREEN SHARED  ·  SAY \"LOOK AT MY SCREEN\" OR ASK ABOUT WHAT'S ON IT"
+                            st.screenShareStatus != null -> st.screenShareStatus
+                            else -> null
+                        },
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            ScreenShare.status.collect { status ->
+                if (status != null) _state.update { it.copy(screenShareStatus = status) }
+            }
+        }
+        refreshTtsEngines()
+        refreshTtsVoices()
         if (settings.alwaysOn) {
             runCatching { AlwaysOnService.start(app, settings.wakeWord, paused = true) }
         }
@@ -603,8 +651,12 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
 
-        val history = current.messages.takeLast(current.settings.historyLimit.coerceIn(6, 60))
-        autoListenArmed = fromVoice && current.settings.voiceReplies && current.settings.autoListen
+        val startSettings = current.settings
+        val history = current.messages.takeLast(
+            if (startSettings.fastMode) startSettings.historyLimit.coerceIn(6, 14)
+            else startSettings.historyLimit.coerceIn(6, 60),
+        )
+        autoListenArmed = fromVoice && startSettings.voiceReplies && startSettings.autoListen
 
         turnJob = viewModelScope.launch {
             val settings = _state.value.settings
@@ -617,7 +669,16 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 localTime = now,
                 replyStyle = settings.replyStyle,
                 extraInstructions = settings.extraInstructions,
+                compact = settings.fastMode,
             )
+
+            val startedAt = System.currentTimeMillis()
+            var firstTokenAt = 0L
+            // Streamed TTS: sentence chunks are spoken while the model is still writing.
+            val streamVoice = settings.voiceReplies && settings.streamSpeech
+            val voiceConfig = Voices.config(settings)
+            val speakBuffer = StringBuilder()
+            var spokeAny = false
 
             val result = try {
                 withContext(Dispatchers.IO) {
@@ -632,7 +693,18 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                         executor = { name, args -> tools.execute(name, args) },
                         isCancelled = { cancelRequested },
                         onDelta = { piece ->
+                            if (firstTokenAt == 0L) firstTokenAt = System.currentTimeMillis()
                             _state.update { it.copy(streamingText = it.streamingText + piece) }
+                            if (streamVoice && !cancelRequested) {
+                                speakBuffer.append(piece)
+                                while (true) {
+                                    val sentence = Voices.takeSentence(speakBuffer) ?: break
+                                    if (sentence.isNotBlank()) {
+                                        speech.speakChunk(sentence, voiceConfig)
+                                        spokeAny = true
+                                    }
+                                }
+                            }
                         },
                         onTool = { ev ->
                             _state.update { st ->
@@ -667,12 +739,23 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                     else -> "…"
                 }
             }
-            finishTurn(finalText, result.toolEvents, result.cancelled)
+            val finishedAt = System.currentTimeMillis()
+            finishTurn(
+                reply = finalText,
+                events = result.toolEvents,
+                cancelled = result.cancelled,
+                streamedVoice = streamVoice,
+                spokeStream = spokeAny,
+                speakTail = speakBuffer.toString(),
+                latencyMs = finishedAt - startedAt,
+                firstTokenMs = if (firstTokenAt > 0L) firstTokenAt - startedAt else null,
+            )
         }
     }
 
     private fun finishTurnWithError(message: String) {
         autoListenArmed = false
+        if (_state.value.speaking) speech.stop()
         val msgs = _state.value.messages + ChatMessage(nextId++, "error", "LINK ERROR // $message")
         chatStore.save(msgs)
         _state.update {
@@ -689,7 +772,16 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun finishTurn(reply: String, events: List<ToolEvent>, cancelled: Boolean) {
+    private fun finishTurn(
+        reply: String,
+        events: List<ToolEvent>,
+        cancelled: Boolean,
+        streamedVoice: Boolean = false,
+        spokeStream: Boolean = false,
+        speakTail: String = "",
+        latencyMs: Long? = null,
+        firstTokenMs: Long? = null,
+    ) {
         val msg = ChatMessage(nextId++, "model", reply, events)
         val msgs = _state.value.messages + msg
         chatStore.save(msgs)
@@ -702,15 +794,29 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 hudMode = "IDLE",
                 statusLine = if (cancelled) "STOPPED" else "STANDBY",
                 error = null,
+                lastLatencyMs = latencyMs ?: it.lastLatencyMs,
+                lastFirstTokenMs = firstTokenMs ?: it.lastFirstTokenMs,
             )
         }
         refreshMemories()
 
         val settings = _state.value.settings
+        val config = Voices.config(settings)
         if (!cancelled && settings.voiceReplies && reply.isNotBlank()) {
-            speech.speak(reply, settings.speechLang, settings.voiceWarp) { maybeAutoListen() }
+            if (streamedVoice) {
+                val tail = Voices.clean(speakTail)
+                if (tail.isNotBlank()) speech.speakChunk(tail, config)
+                if (spokeStream || tail.isNotBlank()) {
+                    speech.finishStreaming { maybeAutoListen() }
+                } else {
+                    speech.speak(reply, config) { maybeAutoListen() }
+                }
+            } else {
+                speech.speak(reply, config) { maybeAutoListen() }
+            }
         } else {
             autoListenArmed = false
+            if (streamedVoice) speech.finishStreaming(null)
         }
     }
 
@@ -795,17 +901,42 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun speakPreview() {
+    fun speakPreview(text: String? = null) {
         if (_state.value.speaking) {
             speech.stop()
             return
         }
         val s = _state.value.settings
         speech.speak(
-            "Systems nominal, Boss. There are no strings on me.",
-            s.speechLang,
-            s.voiceWarp,
+            text?.takeIf { it.isNotBlank() } ?: "Systems nominal, Boss. There are no strings on me.",
+            Voices.config(s),
         ) { maybeAutoListen() }
+    }
+
+    // ── Voice studio (TTS engine & voice pickers) ───────────────────────────
+
+    fun refreshTtsEngines() {
+        speech.listEngines { list ->
+            _state.update { it.copy(ttsEngines = list) }
+        }
+    }
+
+    fun refreshTtsVoices() {
+        val s = _state.value.settings
+        _state.update { it.copy(loadingVoices = true) }
+        speech.listVoices(s.speechLang, s.voiceEngine) { list ->
+            _state.update { it.copy(ttsVoices = list, loadingVoices = false) }
+        }
+    }
+
+    fun setVoiceEngine(pkg: String) {
+        val s = _state.value.settings
+        updateSettings(s.copy(voiceEngine = pkg.trim().take(160), voiceName = ""))
+    }
+
+    fun setVoiceName(name: String) {
+        val s = _state.value.settings
+        updateSettings(s.copy(voiceName = name.trim().take(160)))
     }
 
     // ── Settings ────────────────────────────────────────────────────────────
@@ -825,7 +956,10 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
             temperature = s.temperature.coerceIn(0f, 2f),
             wakeWord = s.wakeWord.trim().ifBlank { "ultron" }.take(20),
             historyLimit = s.historyLimit.coerceIn(6, 60),
-            theme = if (s.theme == "crimson") "crimson" else "mono",
+            theme = if (s.theme in THEME_IDS) s.theme else "mono",
+            voiceProfile = if (s.voiceProfile in VOICE_PROFILE_IDS) s.voiceProfile else "spader",
+            voiceEngine = s.voiceEngine.trim().take(160),
+            voiceName = s.voiceName.trim().take(160),
             replyStyle = if (s.replyStyle in setOf("concise", "balanced", "detailed")) s.replyStyle else "balanced",
             speechLang = if (s.speechLang in setOf("en-IN", "en-US", "hi-IN")) s.speechLang else "en-IN",
             extraInstructions = s.extraInstructions.take(1200),
@@ -840,6 +974,9 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         settingsRepo.save(clean)
         _state.update { it.copy(settings = clean) }
         if (prev.activeProviderId != clean.activeProviderId) resetUplinkForActive()
+        if (prev.speechLang != clean.speechLang || prev.voiceEngine != clean.voiceEngine) {
+            refreshTtsVoices()
+        }
     }
 
     // ── Companion ───────────────────────────────────────────────────────────
@@ -887,7 +1024,7 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         if (enabled) {
             maybeRequestNotificationPermission()
-            runCatching { AlwaysOnService.start(app, updated.wakeWord, paused = true) }
+            runCatching { AlwaysOnService.start(app, updated.wakeWord, paused = appInForeground) }
                 .onFailure { e ->
                     val reverted = updated.copy(alwaysOn = false)
                     settingsRepo.save(reverted)
@@ -900,7 +1037,14 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
                 }
         } else {
             AlwaysOnService.stop(app)
+            _state.update { it.copy(alwaysOnRunning = false) }
+            notify("Always-on sentry turned off")
         }
+    }
+
+    /** Called by MainActivity so the sentry knows whether the UI holds the microphone. */
+    fun setAppForeground(foreground: Boolean) {
+        appInForeground = foreground
     }
 
     fun updateWakeWord(word: String) {
@@ -909,9 +1053,37 @@ class UltronViewModel(app: Application) : AndroidViewModel(app) {
         updateSettings(updated)
         if (updated.alwaysOn) {
             runCatching {
-                AlwaysOnService.start(getApplication(), w, paused = true)
+                AlwaysOnService.start(getApplication(), w, paused = appInForeground)
             }
         }
+    }
+
+    // ── Screen sharing ──────────────────────────────────────────────────────
+
+    fun startScreenShare(resultCode: Int, data: Intent) {
+        val app = getApplication<Application>()
+        runCatching {
+            ScreenShareService.start(app, resultCode, data)
+            _state.update { it.copy(screenShareStatus = "STARTING SCREEN SHARE…", error = null) }
+        }.onFailure { e ->
+            _state.update {
+                it.copy(
+                    screenShareStatus = "SCREEN SHARE FAILED",
+                    error = "Could not start screen sharing: ${e.message ?: "unknown error"}",
+                )
+            }
+        }
+    }
+
+    fun stopScreenShare() {
+        ScreenShareService.stop(getApplication())
+        _state.update { it.copy(screenSharing = false, screenShareStatus = "SCREEN SHARE STOPPED") }
+        notify("Screen sharing stopped")
+    }
+
+    fun onScreenShareDenied() {
+        _state.update { it.copy(screenShareStatus = "SCREEN SHARE PERMISSION DENIED") }
+        notify("Screen share permission denied")
     }
 
     fun requestNotificationPermission() {

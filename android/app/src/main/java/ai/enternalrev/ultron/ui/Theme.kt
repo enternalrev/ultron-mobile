@@ -63,6 +63,34 @@ val CrimsonPalette = HudPalette(
     isMono = false,
 )
 
+val AmberPalette = HudPalette(
+    background = Color(0xFF050403),
+    panel = Color(0xFF0D0A06),
+    panelHi = Color(0xFF19130A),
+    line = Color(0xFF3A2C15),
+    text = Color(0xFFF6EEDC),
+    muted = Color(0xFFB3A27F),
+    dim = Color(0xFF6E6048),
+    accent = Color(0xFFFFB020),
+    onAccent = Color(0xFF1A1000),
+    signal = Color(0xFFFF6A1A),
+    isMono = false,
+)
+
+val EmeraldPalette = HudPalette(
+    background = Color(0xFF020504),
+    panel = Color(0xFF06100C),
+    panelHi = Color(0xFF0C1D16),
+    line = Color(0xFF1B3A2C),
+    text = Color(0xFFEAF6EF),
+    muted = Color(0xFF8BAF9D),
+    dim = Color(0xFF557263),
+    accent = Color(0xFF34D399),
+    onAccent = Color(0xFF03150D),
+    signal = Color(0xFFFF5C5C),
+    isMono = false,
+)
+
 val LocalHud = staticCompositionLocalOf { MonoPalette }
 val LocalHaptics = staticCompositionLocalOf { true }
 
@@ -196,7 +224,12 @@ private fun scheme(h: HudPalette) = darkColorScheme(
 
 @Composable
 fun UltronTheme(theme: String = "mono", content: @Composable () -> Unit) {
-    val palette = if (theme.equals("crimson", ignoreCase = true)) CrimsonPalette else MonoPalette
+    val palette = when (theme.lowercase(Locale.ROOT)) {
+        "crimson" -> CrimsonPalette
+        "amber" -> AmberPalette
+        "emerald" -> EmeraldPalette
+        else -> MonoPalette
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalHud provides palette) {
         MaterialTheme(
             colorScheme = scheme(palette),

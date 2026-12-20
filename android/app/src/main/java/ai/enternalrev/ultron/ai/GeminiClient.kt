@@ -4,6 +4,7 @@ import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.DEFAULT_GEMINI_MODEL
 import ai.enternalrev.ultron.data.Settings
 import ai.enternalrev.ultron.data.ToolEvent
+import android.util.Base64
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -63,6 +64,7 @@ class GeminiClient(
         val url = "$root/models/$model:streamGenerateContent?alt=sse"
         val text = StringBuilder()
         val events = mutableListOf<ToolEvent>()
+        val pendingImages = mutableListOf<ByteArray>()
         var rounds = 0
 
         while (rounds < MAX_ROUNDS) {
@@ -80,7 +82,7 @@ class GeminiClient(
                     "generationConfig",
                     JSONObject()
                         .put("temperature", settings.temperature.toDouble())
-                        .put("maxOutputTokens", 2048),
+                        .put("maxOutputTokens", if (settings.fastMode) 1024 else 2048),
                 )
 
             val request = Request.Builder()
@@ -161,6 +163,7 @@ class GeminiClient(
                 val event = ToolEvent(name, result.summary, result.ok)
                 events.add(event)
                 onTool(event)
+                result.imageJpeg?.let { pendingImages.add(it) }
                 responseParts.put(
                     JSONObject().put(
                         "functionResponse",
@@ -171,6 +174,22 @@ class GeminiClient(
                 )
             }
             contents.put(content("user", responseParts))
+            if (pendingImages.isNotEmpty()) {
+                val parts = JSONArray()
+                parts.put(JSONObject().put("text", "Screen frame captured from the Boss's phone at the moment see_screen ran. Base your answer on what is actually visible in the image."))
+                pendingImages.forEach { bytes ->
+                    parts.put(
+                        JSONObject().put(
+                            "inline_data",
+                            JSONObject()
+                                .put("mime_type", "image/jpeg")
+                                .put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)),
+                        ),
+                    )
+                }
+                contents.put(content("user", parts))
+                pendingImages.clear()
+            }
         }
 
         return LlmTurnResult(text.toString().trim(), events)

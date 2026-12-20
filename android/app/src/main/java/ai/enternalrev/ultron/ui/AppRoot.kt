@@ -2,7 +2,10 @@ package ai.enternalrev.ultron.ui
 
 import ai.enternalrev.ultron.UltronViewModel
 import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,6 +21,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -116,6 +120,28 @@ private fun AppContent(
     ) { _ ->
         vm.consumeNotificationPermissionRequest()
     }
+    val projectionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { res ->
+        val data = res.data
+        if (res.resultCode == Activity.RESULT_OK && data != null) {
+            vm.startScreenShare(res.resultCode, data)
+        } else {
+            vm.onScreenShareDenied()
+        }
+    }
+    val onToggleScreenShare: () -> Unit = {
+        if (state.screenSharing) {
+            vm.stopScreenShare()
+        } else {
+            try {
+                val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                projectionLauncher.launch(mpm.createScreenCaptureIntent())
+            } catch (_: Exception) {
+                vm.onScreenShareDenied()
+            }
+        }
+    }
 
     LaunchedEffect(state.needNotificationPermission) {
         if (state.needNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -186,6 +212,7 @@ private fun AppContent(
                         onMic = onMic,
                         onOpenChat = { onTab("chat") },
                         onOpenMemory = { onTab("cerebro") },
+                        onToggleScreenShare = onToggleScreenShare,
                     )
                     "chat" -> ChatScreen(state = state, vm = vm, onMic = onMic)
                     "cerebro" -> MemoryScreen(state = state, vm = vm)
@@ -193,7 +220,38 @@ private fun AppContent(
                         state = state,
                         vm = vm,
                         onOpenAbilities = { onShowArsenal(true) },
+                        onToggleScreenShare = onToggleScreenShare,
                     )
+                }
+            }
+
+            // Global animated notice pill (memory cleared, sentry off, screen share stopped…).
+            AnimatedVisibility(
+                visible = state.notice != null,
+                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { -it / 2 },
+                exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp, start = 16.dp, end = 16.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = hud.panelHi,
+                    border = BorderStroke(1.dp, hud.accent.copy(alpha = 0.6f)),
+                    shadowElevation = 8.dp,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        PulsingDot(color = hud.accent, active = true, size = 6)
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            state.notice.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = hud.text,
+                        )
+                    }
                 }
             }
 

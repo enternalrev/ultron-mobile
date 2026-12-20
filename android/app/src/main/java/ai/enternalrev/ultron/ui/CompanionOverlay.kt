@@ -40,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,7 @@ fun CompanionOverlay(
     var posY by remember(s.companionY) { mutableFloatStateOf(s.companionY.coerceIn(0f, 1f)) }
 
     var hopTrigger by remember { mutableIntStateOf(0) }
+    var waveTrigger by remember { mutableIntStateOf(0) }
     var excited by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var movedDuringDrag by remember { mutableStateOf(false) }
@@ -107,6 +109,7 @@ fun CompanionOverlay(
         if (state.lastReply != null && !state.isBusy) {
             excited = true
             hopTrigger++
+            waveTrigger++
             vm.addCompanionBond(1)
             if (s.companionChatter) say(spec.lines.random(), 2600L)
             delay(1700)
@@ -145,7 +148,10 @@ fun CompanionOverlay(
         else -> CompanionMood.IDLE
     }
 
-    val moodScale by animateFloatAsState(
+    // Keep animated scale/drag values as State objects and read them inside
+    // graphicsLayer / placement lambdas, so animating or dragging never triggers
+    // a recomposition of the overlay — only a cheap draw/placement pass.
+    val moodScale = animateFloatAsState(
         targetValue = when (mood) {
             CompanionMood.EXCITED -> 1.08f
             CompanionMood.SPEAKING -> 1.04f
@@ -155,7 +161,7 @@ fun CompanionOverlay(
         animationSpec = spring(dampingRatio = 0.5f, stiffness = 300f),
         label = "companion-scale",
     )
-    val dragLift by animateFloatAsState(if (dragging) 1.08f else 1f, tween(160), label = "companion-drag")
+    val dragLift = animateFloatAsState(if (dragging) 1.08f else 1f, tween(160), label = "companion-drag")
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val maxW = constraints.maxWidth.toFloat()
@@ -164,24 +170,30 @@ fun CompanionOverlay(
         // Leave headroom for the speech bubble above the sprite.
         val headroom = with(density) { 54.dp.toPx() }
         val rangeY = (maxH - spritePx - headroom).coerceAtLeast(1f)
-
-        val x = posX * rangeX
-        val y = headroom * 0.5f + posY * rangeY
+        val rangeXState = rememberUpdatedState(rangeX)
+        val rangeYState = rememberUpdatedState(rangeY)
 
         Box(
             modifier = Modifier
-                .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                // Reads posX/posY in the placement phase only (no recomposition per drag event).
+                .offset {
+                    IntOffset(
+                        (posX * rangeXState.value).roundToInt(),
+                        (headroom * 0.5f + posY * rangeYState.value).roundToInt(),
+                    )
+                }
                 .size(spriteSize)
                 .graphicsLayer {
-                    scaleX = moodScale * dragLift
-                    scaleY = moodScale * dragLift
+                    val sc = moodScale.value * dragLift.value
+                    scaleX = sc
+                    scaleY = sc
                     alpha = if (dragging) 0.9f else 1f
                 }
                 .semantics {
                     role = Role.Button
                     contentDescription = "${s.companionName.ifBlank { spec.name }} companion. Double tap to interact, drag to move."
                 }
-                .pointerInput(rangeX, rangeY) {
+                .pointerInput(Unit) {
                     detectDragGestures(
                         onDragStart = {
                             dragging = true
@@ -190,8 +202,10 @@ fun CompanionOverlay(
                         onDrag = { change, dragAmount ->
                             change.consume()
                             movedDuringDrag = true
-                            posX = (posX + dragAmount.x / rangeX).coerceIn(0f, 1f)
-                            posY = (posY + dragAmount.y / rangeY).coerceIn(0f, 1f)
+                            val rx = rangeXState.value
+                            val ry = rangeYState.value
+                            posX = (posX + dragAmount.x / rx).coerceIn(0f, 1f)
+                            posY = (posY + dragAmount.y / ry).coerceIn(0f, 1f)
                         },
                         onDragEnd = {
                             dragging = false
@@ -213,6 +227,7 @@ fun CompanionOverlay(
                     detectTapGestures(
                         onTap = {
                             hopTrigger++
+                            waveTrigger++
                             excited = true
                             vm.addCompanionBond(1)
                             say(spec.lines.random(), 2200L)
@@ -223,6 +238,7 @@ fun CompanionOverlay(
                         },
                         onDoubleTap = {
                             hopTrigger += 2
+                            waveTrigger += 2
                             say("${spec.name.uppercase()}  ·  BOND ${s.companionBond + 1}", 1800L)
                             vm.addCompanionBond(2)
                         },
@@ -247,6 +263,7 @@ fun CompanionOverlay(
                 mood = mood,
                 reducedMotion = s.reducedMotion,
                 hopTrigger = hopTrigger,
+                waveTrigger = waveTrigger,
                 modifier = Modifier.fillMaxSize(),
             )
 

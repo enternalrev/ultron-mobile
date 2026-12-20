@@ -57,6 +57,8 @@ data class ToolResult(
     val ok: Boolean,
     val summary: String,
     val payload: JSONObject = JSONObject(),
+    /** Optional JPEG frame attached to the next model step (see_screen). */
+    val imageJpeg: ByteArray? = null,
 ) {
     fun response(): JSONObject = JSONObject()
         .put("ok", ok)
@@ -256,6 +258,22 @@ class UltronTools(
             ),
         ),
         ToolSpec(
+            name = "send_whatsapp",
+            category = "Automation",
+            mode = "GHOST",
+            description = "Open WhatsApp with a chat to a phone number and the message pre-filled in the text box. The Boss only taps send; this never sends silently. If the Boss has not given a number, ask which number first (or check recall_memory for a saved contact).",
+            params = listOf(
+                ToolParam("phone_number", "STRING", "Recipient phone number with country code if known (digits, may include + or spaces)."),
+                ToolParam("message", "STRING", "The full text of the WhatsApp message to pre-fill."),
+            ),
+        ),
+        ToolSpec(
+            name = "see_screen",
+            category = "Recon",
+            mode = "GHOST",
+            description = "Capture the phone's current screen and attach the frame to your next reasoning step so you can see and describe or act on what is displayed. Requires screen sharing to be enabled by the Boss in CONFIG → SCREEN SHARE; if inactive, tell the Boss to enable it.",
+        ),
+        ToolSpec(
             name = "open_dialer",
             category = "Automation",
             mode = "GHOST",
@@ -352,6 +370,8 @@ class UltronTools(
                 "delete_memory" -> deleteMemory(args.int("id", -1))
                 "set_timer" -> setTimer(args.int("seconds", 60), args.str("label", "Timer"))
                 "send_sms" -> sendSms(args.str("phone_number"), args.str("message"))
+                "send_whatsapp" -> sendWhatsApp(args.str("phone_number"), args.str("message"))
+                "see_screen" -> seeScreen()
                 "open_dialer" -> openDialer(args.str("phone_number"))
                 "open_system_screen" -> openSystemScreen(args.str("screen"))
                 "clipboard" -> clipboard(args.str("action", "get"), args.str("text"))
@@ -625,6 +645,79 @@ class UltronTools(
         } catch (e: Exception) {
             ToolResult(false, "No messaging app could handle the SMS draft: ${e.message ?: "no activity"}.")
         }
+    }
+
+    private fun sendWhatsApp(number: String, message: String): ToolResult {
+        val raw = number.trim()
+        if (raw.isEmpty()) {
+            return ToolResult(false, "No WhatsApp number was given. Ask the Boss which phone number to message.")
+        }
+        val digits = raw.filter { it.isDigit() }
+        if (digits.length < 7 || digits.length > 15) {
+            return ToolResult(false, "'$raw' does not look like a valid phone number. Ask the Boss for the number with country code, for example +91XXXXXXXXXX.")
+        }
+        val text = message.trim()
+        if (text.isEmpty()) {
+            return ToolResult(false, "No message text was given. Ask the Boss what the message should say.")
+        }
+        val encoded = encode(text).replace("+", "%20")
+        val pm = context.packageManager
+        fun installed(pkg: String): Boolean = try {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(pkg, 0) != null
+        } catch (_: Exception) {
+            false
+        }
+        val waPackages = listOf("com.whatsapp", "com.whatsapp.w4b").filter { installed(it) }
+        val httpsUri = Uri.parse("https://wa.me/$digits?text=$encoded")
+        val attempts = mutableListOf<Intent>()
+        waPackages.forEach { pkg ->
+            attempts += Intent(Intent.ACTION_VIEW, httpsUri).setPackage(pkg)
+        }
+        attempts += Intent(Intent.ACTION_VIEW, httpsUri)
+        attempts += Intent(Intent.ACTION_SENDTO, Uri.fromParts("sms", "+$digits", null)).apply {
+            putExtra("sms_body", text)
+        }
+        var lastError = "no activity"
+        for (intent in attempts) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                val via = when {
+                    intent.`package` != null -> "WhatsApp"
+                    intent.action == Intent.ACTION_SENDTO -> "the SMS app (WhatsApp was not found)"
+                    else -> "WhatsApp / browser"
+                }
+                val payload = JSONObject().put("number", "+$digits").put("chars", text.length)
+                return ToolResult(
+                    true,
+                    "Opened $via with the chat to +$digits and the ${text.length}-character message pre-filled. The Boss only needs to tap send.",
+                    payload,
+                )
+            } catch (e: Exception) {
+                lastError = e.message ?: "no activity"
+            }
+        }
+        return ToolResult(false, "Could not open WhatsApp or a messaging app for +$digits: $lastError.")
+    }
+
+    private fun seeScreen(): ToolResult {
+        if (!ai.enternalrev.ultron.service.ScreenShare.active.value) {
+            return ToolResult(
+                false,
+                "Screen sharing is not active. Ask the Boss to enable 'Share screen with Ultron' in CONFIG → SCREEN SHARE (or tap the SEE SCREEN chip on the HUD) and approve Android's capture prompt.",
+            )
+        }
+        val frame = ai.enternalrev.ultron.service.ScreenShare.captureNow(1800L)
+            ?: return ToolResult(false, "Screen sharing is active but no frame could be captured yet. Ask the Boss to try again in a moment.")
+        val w = ai.enternalrev.ultron.service.ScreenShare.frameWidth
+        val h = ai.enternalrev.ultron.service.ScreenShare.frameHeight
+        return ToolResult(
+            true,
+            "Captured the current phone screen (${w}×${h}). The frame is attached to your next step — read what is actually visible and answer the Boss from it.",
+            JSONObject().put("width", w).put("height", h).put("bytes", frame.size),
+            imageJpeg = frame,
+        )
     }
 
     private fun openDialer(number: String): ToolResult {

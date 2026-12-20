@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Cloud
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sms
@@ -102,6 +104,8 @@ fun toolIcon(name: String): ImageVector = when (name) {
     "delete_memory" -> Icons.Rounded.Delete
     "set_timer" -> Icons.Rounded.Timer
     "send_sms" -> Icons.Rounded.Sms
+    "send_whatsapp" -> Icons.Rounded.Chat
+    "see_screen" -> Icons.Rounded.ScreenShare
     "open_dialer" -> Icons.Rounded.Call
     "open_system_screen" -> Icons.Rounded.Settings
     "clipboard" -> Icons.Rounded.ContentCopy

@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        vm.setAppForeground(true)
         // The in-app microphone and the always-on sentry never compete for audio.
         val s = vm.state.value.settings
         if (s.alwaysOn) runCatching { AlwaysOnService.pause(this) }
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        vm.setAppForeground(false)
         val s = vm.state.value.settings
         if (s.alwaysOn) {
             runCatching {

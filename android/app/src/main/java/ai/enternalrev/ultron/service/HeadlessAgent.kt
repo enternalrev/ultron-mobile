@@ -11,6 +11,7 @@ import ai.enternalrev.ultron.data.Settings
 import ai.enternalrev.ultron.data.SettingsRepository
 import ai.enternalrev.ultron.voice.SpeechController
 import ai.enternalrev.ultron.voice.VoiceListener
+import ai.enternalrev.ultron.voice.Voices
 import android.content.Context
 import android.os.Build
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +30,8 @@ import java.util.Locale
  * Handles a wake-word turn without opening the UI: prompt -> listen (if needed)
  * -> model with on-device tools -> spoken reply. Messages are written to the
  * same session log the app shows, so background conversations appear in SESSION.
+ * When the turn completes the agent goes idle and the sentry silently re-arms
+ * for the next wake word — it never turns itself off.
  */
 class HeadlessAgent(
     context: Context,
@@ -50,6 +53,7 @@ class HeadlessAgent(
     private var captureJob: Job? = null
     private var turnJob: Job? = null
     private var watchdogJob: Job? = null
+    private var speakJob: Job? = null
     private var active = false
     private var nextId = System.currentTimeMillis()
 
@@ -74,7 +78,7 @@ class HeadlessAgent(
         settings = settingsRepo.load()
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
-            delay(120_000)
+            delay(150_000)
             if (active) finish()
         }
         val provider = LlmClient.resolveForSettings(settings)
@@ -91,7 +95,7 @@ class HeadlessAgent(
             process(command)
         } else {
             onStatus("RESPONDING")
-            speech.speak("Yes, Boss?", settings.speechLang, settings.voiceWarp) {
+            speech.speak("Yes, Boss?", Voices.config(settings)) {
                 if (active) startCapture()
             }
         }
@@ -137,7 +141,14 @@ class HeadlessAgent(
                 localTime = time,
                 replyStyle = settings.replyStyle,
                 extraInstructions = settings.extraInstructions,
+                compact = settings.fastMode,
             )
+
+            val streamVoice = settings.voiceReplies && settings.streamSpeech
+            val voiceConfig = Voices.config(settings)
+            val speakBuffer = StringBuilder()
+            var spokeAny = false
+            val historyLimit = if (settings.fastMode) settings.historyLimit.coerceIn(6, 14) else settings.historyLimit.coerceIn(6, 60)
 
             val result = try {
                 withContext(Dispatchers.IO) {
@@ -146,12 +157,23 @@ class HeadlessAgent(
                         provider = provider,
                         settings = settings,
                         systemPrompt = sysPrompt,
-                        history = history.takeLast(settings.historyLimit.coerceIn(6, 60)),
+                        history = history.takeLast(historyLimit),
                         userText = text,
                         declarations = tools.declarations(),
                         executor = { name, args -> tools.execute(name, args) },
                         isCancelled = { !active },
-                        onDelta = {},
+                        onDelta = { piece ->
+                            if (streamVoice && active) {
+                                speakBuffer.append(piece)
+                                while (true) {
+                                    val sentence = Voices.takeSentence(speakBuffer) ?: break
+                                    if (sentence.isNotBlank()) {
+                                        speech.speakChunk(sentence, voiceConfig)
+                                        spokeAny = true
+                                    }
+                                }
+                            }
+                        },
                         onTool = { ev ->
                             onStatus("RUNNING ${ev.name.uppercase(Locale.ROOT)}")
                         },
@@ -169,14 +191,44 @@ class HeadlessAgent(
             if (!active) return@launch
             val reply = result.text.ifBlank { if (result.toolEvents.isNotEmpty()) "Done, Boss." else "…" }
             chatStore.save(withUser + ChatMessage(nextId++, "model", reply, result.toolEvents))
-            speakAndFinish(reply)
+
+            if (!settings.voiceReplies) {
+                finish()
+                return@launch
+            }
+            if (streamVoice && (spokeAny || speakBuffer.isNotEmpty())) {
+                val tail = Voices.clean(speakBuffer.toString())
+                if (tail.isNotBlank()) speech.speakChunk(tail, voiceConfig)
+                onStatus("SPEAKING")
+                armSpeakWatchdog(reply.length)
+                if (spokeAny || tail.isNotBlank()) {
+                    speech.finishStreaming { if (active) finish() }
+                } else {
+                    speech.speak(reply, voiceConfig) { if (active) finish() }
+                }
+            } else {
+                speakAndFinish(reply)
+            }
+        }
+    }
+
+    private fun armSpeakWatchdog(chars: Int) {
+        speakJob?.cancel()
+        speakJob = scope.launch {
+            delay((chars * 85L + 5000L).coerceIn(6000L, 90_000L))
+            if (active) finish()
         }
     }
 
     private fun speakAndFinish(text: String) {
         if (!active) return
+        if (!settings.voiceReplies) {
+            finish()
+            return
+        }
         onStatus("SPEAKING")
-        speech.speak(text, settings.speechLang, settings.voiceWarp) {
+        armSpeakWatchdog(text.length)
+        speech.speak(text, Voices.config(settings)) {
             if (active) finish()
         }
     }
@@ -185,8 +237,12 @@ class HeadlessAgent(
         if (!active) return
         active = false
         watchdogJob?.cancel()
+        speakJob?.cancel()
         captureJob?.cancel()
         turnJob?.cancel()
+        listener.cancel()
+        // Make sure no stray TTS tail keeps playing while the wake listener re-arms.
+        runCatching { speech.stop() }
         onStatus("STANDBY")
         onIdle()
     }
@@ -194,6 +250,7 @@ class HeadlessAgent(
     fun cancel() {
         active = false
         watchdogJob?.cancel()
+        speakJob?.cancel()
         captureJob?.cancel()
         turnJob?.cancel()
         listener.cancel()
@@ -203,6 +260,7 @@ class HeadlessAgent(
     fun shutdown() {
         active = false
         watchdogJob?.cancel()
+        speakJob?.cancel()
         captureJob?.cancel()
         turnJob?.cancel()
         listener.cancel()

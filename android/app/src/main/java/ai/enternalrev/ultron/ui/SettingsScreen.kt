@@ -7,6 +7,7 @@ import ai.enternalrev.ultron.data.GEMINI_MODELS
 import ai.enternalrev.ultron.data.REPLY_STYLES
 import ai.enternalrev.ultron.data.SPEECH_LANGS
 import ai.enternalrev.ultron.data.THEMES
+import ai.enternalrev.ultron.data.VOICE_PROFILES
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -92,6 +94,7 @@ fun SettingsScreen(
     state: UltronState,
     vm: UltronViewModel,
     onOpenAbilities: () -> Unit,
+    onToggleScreenShare: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hud = LocalHud.current
@@ -126,7 +129,7 @@ fun SettingsScreen(
         SettingSection(title = "Always-on sentry", icon = Icons.Rounded.Sensors) {
             SettingToggleRow(
                 title = "Always-on wake word",
-                subtitle = "Listens silently in the background for its name, then replies by voice. Shows an ongoing notification and pauses while this app is open.",
+                subtitle = "Stays on until you switch it off. Listens silently for its name, runs tasks like WhatsApp messages hands-free, speaks the result, then goes quiet and re-arms itself.",
                 checked = s.alwaysOn,
                 onChange = { vm.setAlwaysOn(it) },
             )
@@ -189,11 +192,45 @@ fun SettingsScreen(
             }
         }
 
+        // ── SCREEN SHARE ────────────────────────────────────────────────────
+        SettingSection(title = "Screen share", icon = Icons.Rounded.ScreenShare) {
+            SettingToggleRow(
+                title = "Share screen with Ultron",
+                subtitle = "Lets Ultron see what is on your screen when you ask. Android shows a consent prompt; a silent ongoing notification stays visible while sharing. Frames are kept in memory only and never saved to disk.",
+                checked = state.screenSharing,
+                onChange = { onToggleScreenShare() },
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PulsingDot(
+                    color = if (state.screenSharing) hud.signal else hud.dim,
+                    active = state.screenSharing,
+                    size = 7,
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    when {
+                        state.screenSharing -> "ACTIVE  ·  ULTRON CAN SEE YOUR SCREEN"
+                        !state.screenShareStatus.isNullOrBlank() -> state.screenShareStatus.orEmpty()
+                        else -> "INACTIVE"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (state.screenSharing) hud.text else hud.muted,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "While sharing, tap SEE SCREEN on the HUD or simply ask \"Ultron, what is on my screen?\" / \"Ultron, read this and reply to it\". Stop sharing any time from this switch or the notification.",
+                style = MaterialTheme.typography.bodySmall,
+                color = hud.muted,
+            )
+        }
+
         // ── VOICE ───────────────────────────────────────────────────────────
-        SettingSection(title = "Voice", icon = Icons.Rounded.GraphicEq) {
+        SettingSection(title = "Voice studio", icon = Icons.Rounded.GraphicEq) {
             SettingToggleRow(
                 title = "Speak replies",
-                subtitle = "Read every answer aloud using the Deep-Vocal voice warp.",
+                subtitle = "Read every answer aloud in your chosen Ultron voice.",
                 checked = s.voiceReplies,
                 onChange = { vm.updateSettings(s.copy(voiceReplies = it)) },
             )
@@ -205,8 +242,19 @@ fun SettingsScreen(
                 onChange = { vm.updateSettings(s.copy(autoListen = it)) },
             )
             HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 8.dp))
+            Text("VOICE CHARACTER", style = MaterialTheme.typography.labelSmall, color = hud.muted)
+            Spacer(Modifier.height(6.dp))
+            SegmentedChips(
+                options = VOICE_PROFILES.map { it.id to it.label },
+                selected = s.voiceProfile,
+                onSelect = { vm.updateSettings(s.copy(voiceProfile = it)) },
+            )
+            Spacer(Modifier.height(6.dp))
+            val profileSpec = VOICE_PROFILES.firstOrNull { it.id == s.voiceProfile } ?: VOICE_PROFILES.first()
+            Text(profileSpec.blurb, style = MaterialTheme.typography.bodySmall, color = hud.muted)
+            Spacer(Modifier.height(10.dp))
             Text(
-                "WARP INTENSITY  ·  ${(s.voiceWarp * 100).roundToInt()}%",
+                "DEPTH / WARP  ·  ${(s.voiceWarp * 100).roundToInt()}%",
                 style = MaterialTheme.typography.labelSmall,
                 color = hud.muted,
             )
@@ -217,10 +265,160 @@ fun SettingsScreen(
                 colors = sliderColors(),
             )
             Text(
-                "0% natural voice  ·  55% default  ·  100% full sub-octave",
+                "0% natural  ·  55% default  ·  100% full sub-octave",
                 style = MaterialTheme.typography.bodySmall,
                 color = hud.muted,
             )
+            Spacer(Modifier.height(10.dp))
+            SettingToggleRow(
+                title = "Human cadence",
+                subtitle = "Adds natural sentence pauses and light question/exclamation inflection.",
+                checked = s.voiceHumanize,
+                onChange = { vm.updateSettings(s.copy(voiceHumanize = it)) },
+            )
+            HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 8.dp))
+            SettingToggleRow(
+                title = "Speak while streaming",
+                subtitle = "Starts speaking the first sentence while the rest of the reply is still being written.",
+                checked = s.streamSpeech,
+                onChange = { vm.updateSettings(s.copy(streamSpeech = it)) },
+            )
+            HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 8.dp))
+            SettingToggleRow(
+                title = "Fast mode",
+                subtitle = "Lower-latency replies: compact prompt, shorter context and a smaller token budget.",
+                checked = s.fastMode,
+                onChange = { vm.updateSettings(s.copy(fastMode = it)) },
+            )
+
+            Spacer(Modifier.height(12.dp))
+            Text("TTS ENGINE", style = MaterialTheme.typography.labelSmall, color = hud.muted)
+            Spacer(Modifier.height(6.dp))
+            var engineMenu by remember { mutableStateOf(false) }
+            val engineLabel = state.ttsEngines.firstOrNull { it.first == s.voiceEngine }?.second
+                ?: if (s.voiceEngine.isBlank()) "SYSTEM DEFAULT" else s.voiceEngine
+            Box {
+                OutlinedButton(
+                    onClick = {
+                        vm.refreshTtsEngines()
+                        engineMenu = true
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, hud.line),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = hud.text),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        engineLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = hud.muted)
+                }
+                DropdownMenu(
+                    expanded = engineMenu,
+                    onDismissRequest = { engineMenu = false },
+                    containerColor = hud.panel,
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("SYSTEM DEFAULT", style = MaterialTheme.typography.labelMedium, color = hud.text) },
+                        onClick = {
+                            engineMenu = false
+                            vm.setVoiceEngine("")
+                        },
+                    )
+                    state.ttsEngines.forEach { (pkg, label) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    label.uppercase(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (pkg == s.voiceEngine) hud.accent else hud.text,
+                                )
+                            },
+                            onClick = {
+                                engineMenu = false
+                                vm.setVoiceEngine(pkg)
+                            },
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text("VOICE", style = MaterialTheme.typography.labelSmall, color = hud.muted)
+            Spacer(Modifier.height(6.dp))
+            var voiceMenu by remember { mutableStateOf(false) }
+            val voiceLabel = state.ttsVoices.firstOrNull { it.first == s.voiceName }?.first
+                ?: if (s.voiceName.isBlank()) "AUTOMATIC FOR LANGUAGE" else s.voiceName
+            Box(Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = {
+                        vm.refreshTtsVoices()
+                        voiceMenu = true
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, hud.line),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = hud.text),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        if (state.loadingVoices) "LOADING VOICES…" else voiceLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = hud.muted)
+                }
+                DropdownMenu(
+                    expanded = voiceMenu,
+                    onDismissRequest = { voiceMenu = false },
+                    containerColor = hud.panel,
+                    modifier = Modifier.heightIn(max = 320.dp),
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("AUTOMATIC FOR LANGUAGE", style = MaterialTheme.typography.labelMedium, color = hud.text) },
+                        onClick = {
+                            voiceMenu = false
+                            vm.setVoiceName("")
+                        },
+                    )
+                    state.ttsVoices.forEach { (name, label) ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (name == s.voiceName) hud.accent else hud.text,
+                                )
+                            },
+                            onClick = {
+                                voiceMenu = false
+                                vm.setVoiceName(name)
+                            },
+                        )
+                    }
+                    if (state.ttsVoices.isEmpty()) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "NO VOICES FOUND — TAP TO REFRESH",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = hud.muted,
+                                )
+                            },
+                            onClick = {
+                                voiceMenu = false
+                                vm.refreshTtsVoices()
+                            },
+                        )
+                    }
+                }
+            }
             Spacer(Modifier.height(12.dp))
             Text("RECOGNITION LANGUAGE", style = MaterialTheme.typography.labelSmall, color = hud.muted)
             Spacer(Modifier.height(6.dp))
@@ -230,15 +428,28 @@ fun SettingsScreen(
                 onSelect = { vm.updateSettings(s.copy(speechLang = it)) },
             )
             Spacer(Modifier.height(6.dp))
-            TextButton(
-                onClick = { vm.speakPreview() },
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Text(
-                    if (state.speaking) "STOP VOICE" else "TEST VOICE",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = hud.text,
-                )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(
+                    onClick = { vm.speakPreview() },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        if (state.speaking) "STOP VOICE" else "TEST VOICE",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = hud.text,
+                    )
+                }
+                TextButton(
+                    onClick = { vm.speakPreview("I am Ultron. This is how I sound now, Boss.") },
+                    enabled = !state.speaking,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        "PREVIEW LINE",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (state.speaking) hud.dim else hud.muted,
+                    )
+                }
             }
         }
 
@@ -320,6 +531,22 @@ fun SettingsScreen(
                 title = "Purge cache",
                 subtitle = "Delete temporary files; memories and updates are kept.",
                 onClick = { vm.purgeCacheNow() },
+            )
+            HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 6.dp))
+            ActionRow(
+                title = "Export session",
+                subtitle = "Share the conversation log as plain text.",
+                onClick = {
+                    val text = vm.sessionExportText()
+                    if (text.isNotBlank()) {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "ULTRON session log")
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        context.startActivity(Intent.createChooser(send, "Export session"))
+                    }
+                },
             )
             HorizontalDivider(color = hud.line, modifier = Modifier.padding(vertical = 6.dp))
             ActionRow(
@@ -424,7 +651,7 @@ fun SettingsScreen(
             Text("ULTRON MOBILE", style = MaterialTheme.typography.titleMedium, color = hud.text)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Version ${BuildConfig.VERSION_NAME}  ·  Native Android\nKotlin, Jetpack Compose, Gemini function calling.\n${vm.toolSpecs.size} on-device instruments and a local memory vault.",
+                "Version ${BuildConfig.VERSION_NAME}  ·  Native Android\nKotlin, Jetpack Compose, streaming function calling.\n${vm.toolSpecs.size} on-device instruments, Voice Studio, screen sharing and a local memory vault.",
                 style = MaterialTheme.typography.bodySmall,
                 color = hud.muted,
             )

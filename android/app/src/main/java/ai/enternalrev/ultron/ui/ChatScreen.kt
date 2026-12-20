@@ -5,6 +5,7 @@ import ai.enternalrev.ultron.UltronViewModel
 import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.ToolEvent
 import ai.enternalrev.ultron.util.formatClock
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -39,6 +40,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -68,6 +71,7 @@ fun ChatScreen(
 ) {
     val hud = LocalHud.current
     val accent = modeColor(state.hudMode)
+    val context = LocalContext.current
     var confirmClear by remember { mutableStateOf(false) }
 
     Column(modifier.fillMaxSize()) {
@@ -94,6 +98,26 @@ fun ChatScreen(
                 ) {
                     Text("STOP", style = MaterialTheme.typography.labelMedium, color = hud.signal)
                 }
+            }
+            IconButton(
+                onClick = {
+                    val text = vm.sessionExportText()
+                    if (text.isNotBlank()) {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "ULTRON session log")
+                            putExtra(Intent.EXTRA_TEXT, text)
+                        }
+                        context.startActivity(Intent.createChooser(send, "Export session"))
+                    }
+                },
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    Icons.Rounded.Share,
+                    contentDescription = "Export session",
+                    tint = if (state.messages.isEmpty()) hud.dim.copy(alpha = 0.5f) else hud.muted,
+                )
             }
             IconButton(
                 onClick = { if (state.messages.isNotEmpty()) confirmClear = true },

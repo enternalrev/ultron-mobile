@@ -20,6 +20,18 @@ data class Settings(
     val voiceReplies: Boolean = true,
     /** 0 = natural TTS voice, 1 = full Deep-Vocal chassis warp. */
     val voiceWarp: Float = 0.55f,
+    /** Voice character preset: spader | smooth | calm | bright | narrator | soft. */
+    val voiceProfile: String = "spader",
+    /** TTS engine package (empty = system default). */
+    val voiceEngine: String = "",
+    /** TTS voice name (empty = automatic for the language). */
+    val voiceName: String = "",
+    /** Natural sentence pauses and light prosody. */
+    val voiceHumanize: Boolean = true,
+    /** Start speaking the first sentences while the reply is still streaming. */
+    val streamSpeech: Boolean = true,
+    /** Latency-first mode: shorter context, smaller token budget and compact prompt. */
+    val fastMode: Boolean = true,
     val speechLang: String = "en-IN",
     val reducedMotion: Boolean = false,
     val autoCheckUpdates: Boolean = true,
@@ -73,6 +85,25 @@ val DEPRECATED_GEMINI_MODELS = setOf(
     "gemini-1.5-flash-8b",
 )
 
+data class VoiceProfileSpec(
+    val id: String,
+    val label: String,
+    val blurb: String,
+    val pitch: Float,
+    val rate: Float,
+)
+
+val VOICE_PROFILES = listOf(
+    VoiceProfileSpec("spader", "DEEP-VOCAL", "Sub-octave Spader growl, slow and theatrical.", 0.62f, 0.90f),
+    VoiceProfileSpec("smooth", "SMOOTH", "Warm, natural human delivery.", 0.95f, 1.00f),
+    VoiceProfileSpec("calm", "CALM", "Measured analyst — low, steady, precise.", 0.86f, 0.94f),
+    VoiceProfileSpec("bright", "BRIGHT", "Lighter, quicker and more expressive.", 1.12f, 1.08f),
+    VoiceProfileSpec("narrator", "NARRATOR", "Cinematic trailer baritone.", 0.74f, 0.91f),
+    VoiceProfileSpec("soft", "SOFT", "Quiet late-night companion.", 0.82f, 0.88f),
+)
+
+val VOICE_PROFILE_IDS = VOICE_PROFILES.map { it.id }.toSet()
+
 val SPEECH_LANGS = listOf(
     "en-IN" to "EN-IN",
     "en-US" to "EN-US",
@@ -82,7 +113,11 @@ val SPEECH_LANGS = listOf(
 val THEMES = listOf(
     "mono" to "MONO",
     "crimson" to "CRIMSON",
+    "amber" to "AMBER",
+    "emerald" to "EMERALD",
 )
+
+val THEME_IDS = THEMES.map { it.first }.toSet()
 
 val REPLY_STYLES = listOf(
     "concise" to "CONCISE",

@@ -241,7 +241,7 @@ fun CompanionSection(state: UltronState, vm: UltronViewModel) {
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "Tap the companion for a reaction, double-tap for a bond bonus. It perks up when listening, thinks while ULTRON works, sings while speaking and droops on errors.",
+                "Tap the companion to make it wave and hop, double-tap for a bond bonus. It perks up when listening, thinks while ULTRON works, speaks with animated hands and droops on errors. Charizard breathes fire and flares his tail flame; Pikachu crackles with thunder bolts and cheek sparks.",
                 style = MaterialTheme.typography.bodySmall,
                 color = hud.muted,
             )

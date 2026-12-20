@@ -56,9 +56,11 @@ fun CompanionArt(
     reducedMotion: Boolean,
     modifier: Modifier = Modifier,
     hopTrigger: Int = 0,
+    waveTrigger: Int = 0,
 ) {
     val phase = remember { mutableFloatStateOf(0f) }
     val hop = remember { Animatable(0f) }
+    val wave = remember { Animatable(0f) }
 
     LaunchedEffect(reducedMotion) {
         if (reducedMotion) {
@@ -80,6 +82,16 @@ fun CompanionArt(
             hop.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(dampingRatio = 0.42f, stiffness = Spring.StiffnessMediumLow),
+            )
+        }
+    }
+
+    LaunchedEffect(waveTrigger) {
+        if (waveTrigger > 0) {
+            wave.snapTo(1f)
+            wave.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 900),
             )
         }
     }
@@ -139,12 +151,14 @@ fun CompanionArt(
             else -> 0f
         }
 
+        val waveAmt = if (reducedMotion) 0f else wave.value
+
         translate(left = ox, top = oy) {
             scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
                 rotate(degrees = tilt, pivot = Offset(50f, 62f)) {
                     translate(left = 0f, top = bob) {
                         when (spec.id) {
-                            "charmander" -> drawCharmander(t, blink, lookX, lookY, mouthOpen, animated)
+                            "charmander" -> drawCharmander(t, m, blink, lookX, lookY, mouthOpen, animated, waveAmt)
                             "bulbasaur" -> drawBulbasaur(t, blink, lookX, lookY, mouthOpen, animated)
                             "squirtle" -> drawSquirtle(t, blink, lookX, lookY, mouthOpen, animated)
                             "eevee" -> drawEevee(t, blink, lookX, lookY, mouthOpen, animated)
@@ -152,8 +166,8 @@ fun CompanionArt(
                             "snorlax" -> drawSnorlax(t, m, blink, lookX, lookY, mouthOpen, animated)
                             "gengar" -> drawGengar(t, blink, lookX, lookY, mouthOpen, animated)
                             "psyduck" -> drawPsyduck(t, m, blink, lookX, lookY, mouthOpen, animated)
-                            "charizard" -> drawCharizard(t, blink, lookX, lookY, mouthOpen, animated)
-                            else -> drawPikachu(t, m, blink, lookX, lookY, mouthOpen, animated)
+                            "charizard" -> drawCharizard(t, m, blink, lookX, lookY, mouthOpen, animated, waveAmt)
+                            else -> drawPikachu(t, m, blink, lookX, lookY, mouthOpen, animated, waveAmt)
                         }
                     }
                 }
@@ -245,15 +259,69 @@ private fun DrawScope.flame(x: Float, y: Float, t: Float, animated: Boolean, sca
     oval(x, y - 2f * scaleF * flick, 3.4f * scaleF * flick, 5.6f * scaleF * flick, FLAME_INNER)
 }
 
+/** Jagged lightning bolt between two points with deterministic jitter. */
+private fun DrawScope.bolt(x1: Float, y1: Float, x2: Float, y2: Float, seed: Float, color: Color, w: Float = 1.6f) {
+    val dx = x2 - x1
+    val dy = y2 - y1
+    val len = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(0.001f)
+    val ux = -dy / len
+    val uy = dx / len
+    var px = x1
+    var py = y1
+    val segs = 4
+    for (i in 1..segs) {
+        val f = i / segs.toFloat()
+        val amp = if (i == segs) 0f else (if (i % 2 == 0) 1f else -1f) * (4.2f + 2.2f * sin(seed + i * 1.7f))
+        val qx = x1 + dx * f + ux * amp
+        val qy = y1 + dy * f + uy * amp
+        ln(px, py, qx, qy, color, w)
+        px = qx
+        py = qy
+    }
+}
+
+/** A little animated arm ending in a paw/hand. */
+private fun DrawScope.limb(x1: Float, y1: Float, x2: Float, y2: Float, color: Color, w: Float = 5.2f) {
+    ln(x1, y1, x2, y2, INK, w + 2.2f)
+    ln(x1, y1, x2, y2, color, w)
+    dot(x2, y2, w * 0.74f, INK)
+    dot(x2, y2, w * 0.56f, color)
+}
+
+private fun DrawScope.claw(hand: Offset, dir: Float) {
+    for (k in -1..1) {
+        ln(hand.x + dir * 2f, hand.y + k * 1.8f, hand.x + dir * 6.5f, hand.y + k * 2.8f, Color(0xFFFFF3E0), 1.2f)
+    }
+}
+
 // ── Pikachu ──────────────────────────────────────────────────────────────────
 
 private fun DrawScope.drawPikachu(
-    t: Float, mood: String, blink: Float, lx: Float, ly: Float, open: Float, animated: Boolean,
+    t: Float, mood: String, blink: Float, lx: Float, ly: Float, open: Float, animated: Boolean, wave: Float,
 ) {
     val p = Color(0xFFF7D02C)
     val light = Color(0xFFFFEE8A)
     val red = Color(0xFFE3350D)
+    val spark = Color(0xFFFFF176)
     val wag = if (animated) sin(t * 5f) * 2f else 0f
+    val excited = mood == CompanionMood.EXCITED || mood == CompanionMood.SPEAKING
+    val charged = excited || mood == CompanionMood.LISTENING || mood == CompanionMood.THINKING || wave > 0.05f
+
+    // Thunder arcs crackling around the body while charged.
+    if (charged && animated) {
+        val flick = 0.55f + 0.45f * abs(sin(t * 17f))
+        val a = (flick * (if (excited) 1f else 0.72f)).coerceIn(0f, 1f)
+        bolt(28f, 54f, 6f, 40f + sin(t * 23f) * 3f, t * 9f, spark.copy(alpha = a), 1.9f)
+        bolt(28f, 56f, 8f, 68f + sin(t * 19f) * 3f, t * 11f + 2f, spark.copy(alpha = a), 1.6f)
+        bolt(72f, 54f, 94f, 40f + sin(t * 21f) * 3f, t * 13f + 1f, spark.copy(alpha = a), 1.9f)
+        bolt(72f, 56f, 92f, 68f + sin(t * 17f) * 3f, t * 15f + 3f, spark.copy(alpha = a), 1.6f)
+        bolt(50f, 27f, 45f + sin(t * 25f) * 4f, 5f, t * 19f, spark.copy(alpha = a * 0.9f), 1.5f)
+        for (i in 0..3) {
+            val ang = t * 8f + i * 1.57f
+            dot(29f + kotlin.math.cos(ang) * (8f + 3f * sin(t * 14f + i)), 54f + sin(ang) * 7f, 1.25f, spark.copy(alpha = a))
+            dot(71f + kotlin.math.cos(ang + 2f) * (8f + 3f * sin(t * 12f + i)), 54f + sin(ang + 2f) * 7f, 1.25f, spark.copy(alpha = a))
+        }
+    }
 
     // Lightning tail
     poly(
@@ -267,6 +335,19 @@ private fun DrawScope.drawPikachu(
     // Body
     oval(50f, 68f, 20f, 20f, p)
     oval(50f, 72f, 11f, 11f, light, alpha = 0.7f)
+    // Arms: raised when excited/speaking/listening, right paw waves on tap.
+    val swing = if (animated) sin(t * 7f) * 1.5f else 0f
+    val raise = when {
+        wave > 0.05f -> 1f
+        mood == CompanionMood.EXCITED -> 0.92f
+        mood == CompanionMood.SPEAKING -> 0.72f
+        mood == CompanionMood.LISTENING -> 0.55f
+        mood == CompanionMood.THINKING -> 0.28f
+        else -> 0f
+    }
+    val waveSwing = if (animated) sin(t * 14f) * 4.5f * wave else 0f
+    limb(36f, 64f, 35f - 8f * raise, 66f - 14f * raise + swing * (1f - raise), p, 5.2f)
+    limb(64f, 64f, 65f + 8f * raise + waveSwing, 66f - 14f * raise - 4f * wave - swing * (1f - raise), p, 5.2f)
     // Ears
     val perk = if (mood == CompanionMood.LISTENING) 5f else 0f
     poly(33f, 33f, 20f - perk, 4f, 42f, 25f, fill = p)
@@ -289,24 +370,33 @@ private fun DrawScope.drawPikachu(
 // ── Charmander ───────────────────────────────────────────────────────────────
 
 private fun DrawScope.drawCharmander(
-    t: Float, blink: Float, lx: Float, ly: Float, open: Float, animated: Boolean,
+    t: Float, mood: String, blink: Float, lx: Float, ly: Float, open: Float, animated: Boolean, wave: Float,
 ) {
     val p = Color(0xFFF08030)
     val light = Color(0xFFFFD2A6)
     val dark = Color(0xFFD9531E)
+    val excited = mood == CompanionMood.EXCITED || mood == CompanionMood.SPEAKING
 
     // Tail + flame
     blob(64f, 76f, 88f, 78f, 80f, 56f, null, p, 7.5f)
-    flame(80f, 49f, t, animated)
+    flame(80f, 49f, t, animated, scaleF = if (excited) 1.32f else 1f)
     // Feet
     oval(37f, 87f, 9f, 5.5f, p)
     oval(63f, 87f, 9f, 5.5f, p)
     // Body
     oval(50f, 68f, 17f, 19f, p)
     oval(50f, 72f, 10f, 13f, light)
-    // Arms
-    oval(30f, 64f, 6f, 4.5f, p)
-    oval(70f, 64f, 6f, 4.5f, p)
+    // Animated arms: swing at idle, lift when excited, right paw waves on tap.
+    val swing = if (animated) sin(t * 6f) * 1.5f else 0f
+    val raise = when {
+        wave > 0.05f -> 1f
+        excited -> 0.75f
+        mood == CompanionMood.THINKING -> 0.3f
+        else -> 0f
+    }
+    val waveSwing = if (animated) sin(t * 13f) * 3.5f * wave else 0f
+    limb(33f, 62f, 30f - 5f * raise, 64f - 10f * raise + swing * (1f - raise), p, 5f)
+    limb(67f, 62f, 70f + 5f * raise + waveSwing, 64f - 10f * raise - 2f * wave - swing * (1f - raise), p, 5f)
     // Head
     oval(50f, 42f, 22f, 19f, p)
     ovalStroke(50f, 42f, 22f, 19f, INK)
@@ -646,12 +736,26 @@ private fun DrawScope.drawPsyduck(
 // ── Charizard ────────────────────────────────────────────────────────────────
 
 private fun DrawScope.drawCharizard(
-    t: Float, blink: Float, lx: Float, ly: Float, open: Float, animated: Boolean,
+    t: Float, mood: String, blink: Float, lx: Float, ly: Float, open: Float, animated: Boolean, wave: Float,
 ) {
     val p = Color(0xFFF0702A)
     val light = Color(0xFFFFC48A)
     val teal = Color(0xFF3A9BA8)
     val flap = if (animated) sin(t * 4.5f) * 4f else 0f
+    val excited = mood == CompanionMood.EXCITED || mood == CompanionMood.SPEAKING
+    val breath = when {
+        wave > 0.05f -> 0.85f * wave
+        mood == CompanionMood.EXCITED -> 1f
+        mood == CompanionMood.SPEAKING -> 0.72f + 0.25f * abs(sin(t * 9f))
+        else -> 0f
+    }
+    val flameScale = when (mood) {
+        CompanionMood.EXCITED -> 1.6f
+        CompanionMood.SPEAKING -> 1.42f
+        CompanionMood.THINKING -> 1.32f
+        CompanionMood.LISTENING -> 1.26f
+        else -> 1.25f
+    }
 
     // Wings
     rotate(degrees = flap, pivot = Offset(34f, 48f)) {
@@ -678,9 +782,12 @@ private fun DrawScope.drawCharizard(
         drawPath(right, INK, style = Stroke(1.6f, cap = StrokeCap.Round))
         ln(66f, 50f, 88f, 18f, INK.copy(alpha = 0.45f), 1.4f)
     }
-    // Tail + flame
+    // Tail + flame (glows brighter while excited or speaking).
+    if (excited && animated) {
+        drawCircle(FLAME_OUTER.copy(alpha = (0.16f + 0.07f * sin(t * 8f)).coerceIn(0f, 0.3f)), radius = 13f, center = Offset(86f, 46f))
+    }
     blob(64f, 78f, 90f, 80f, 86f, 56f, null, p, 7f)
-    flame(86f, 49f, t, animated, scaleF = 1.25f)
+    flame(86f, 49f, t, animated, scaleF = flameScale)
     // Feet
     oval(38f, 89f, 9f, 5.5f, p)
     oval(62f, 89f, 9f, 5.5f, p)
@@ -688,9 +795,22 @@ private fun DrawScope.drawCharizard(
     oval(50f, 68f, 20f, 21f, p)
     ovalStroke(50f, 68f, 20f, 21f, INK)
     oval(50f, 72f, 12f, 15f, light)
-    // Arms
-    oval(28f, 64f, 5f, 7.5f, p)
-    oval(72f, 64f, 5f, 7.5f, p)
+    // Animated clawed arms: lift when excited, right claw waves on tap.
+    val swing = if (animated) sin(t * 6f) * 2f else 0f
+    val raise = when {
+        wave > 0.05f -> 1f
+        excited -> 0.86f
+        mood == CompanionMood.THINKING -> 0.35f
+        mood == CompanionMood.LISTENING -> 0.2f
+        else -> 0f
+    }
+    val wsw = if (animated) sin(t * 13f) * 4.5f * wave else 0f
+    val leftHand = Offset(30f - 6f * raise, 64f - 12f * raise + swing * (1f - raise))
+    val rightHand = Offset(70f + 6f * raise + wsw, 64f - 12f * raise - 3f * wave - swing * (1f - raise))
+    limb(34f, 62f, leftHand.x, leftHand.y, p, 5.6f)
+    claw(leftHand, -1f)
+    limb(66f, 62f, rightHand.x, rightHand.y, p, 5.6f)
+    claw(rightHand, 1f)
     // Horns
     poly(36f, 29f, 27f, 11f, 43f, 24f, fill = p)
     poly(64f, 29f, 73f, 11f, 57f, 24f, fill = p)
@@ -704,4 +824,16 @@ private fun DrawScope.drawCharizard(
     eye(60f, 38f, 3.8f, blink, lx, ly, color = teal)
     // Mouth
     mouth(50f, 53f, 11f, open, smile = false)
+    // Fire breath streaming from the mouth while excited, speaking or waving.
+    if (breath > 0.05f) {
+        val fl = if (animated) 1f + 0.16f * sin(t * 16f) else 1f
+        val sx = 54f
+        val sy = 53f
+        val len = 26f * breath
+        oval(sx + len * 0.55f, sy + 3f * breath, len * 0.62f, 7.5f * breath * fl, FLAME_OUTER)
+        oval(sx + len * 0.36f, sy + 1.5f * breath, len * 0.42f, 5.2f * breath * fl, Color(0xFFFF7A18))
+        oval(sx + len * 0.44f, sy + 1.5f * breath, len * 0.3f, 3.2f * breath * fl, FLAME_INNER)
+        dot(sx + len + 5f + 3f * sin(t * 12f), sy + 1f + 3f * sin(t * 9f), 1.5f, FLAME_INNER.copy(alpha = 0.9f))
+        dot(sx + len + 1f, sy + 7f + 2f * sin(t * 11f), 1.2f, FLAME_OUTER.copy(alpha = 0.85f))
+    }
 }

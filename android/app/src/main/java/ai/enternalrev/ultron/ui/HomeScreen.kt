@@ -43,6 +43,7 @@ fun HomeScreen(
     onMic: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenMemory: () -> Unit,
+    onToggleScreenShare: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val hud = LocalHud.current
@@ -97,6 +98,16 @@ fun HomeScreen(
                         "ALWAYS-ON",
                         style = MaterialTheme.typography.labelSmall,
                         color = hud.signal,
+                    )
+                }
+                if (state.screenSharing) {
+                    if (state.alwaysOnRunning) Spacer(Modifier.width(10.dp))
+                    PulsingDot(hud.accent, active = true, size = 6)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "SCREEN SHARED",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = hud.accent,
                     )
                 }
             }
@@ -205,11 +216,19 @@ fun HomeScreen(
                     ) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                val latency = state.lastLatencyMs?.let {
+                                    "  ·  ${String.format(Locale.US, "%.2f", it / 1000.0)}s"
+                                }.orEmpty()
+                                val firstToken = state.lastFirstTokenMs?.let {
+                                    "  ·  first word ${String.format(Locale.US, "%.2f", it / 1000.0)}s"
+                                }.orEmpty()
                                 Text(
-                                    if (state.isBusy) "PROCESSING" else "LAST RESPONSE",
+                                    if (state.isBusy) "PROCESSING" else "LAST RESPONSE$latency$firstToken",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = accent,
                                     modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     "OPEN SESSION",
@@ -231,13 +250,15 @@ fun HomeScreen(
             }
 
             // ── Quick actions ───────────────────────────────────────────────
-            val chips = listOf<Pair<String, String?>>(
-                "STATUS" to "Give me a full system status briefing.",
-                "AUDIT" to "Run a quick security and network audit of this phone.",
-                "WEATHER" to "What is the weather like right now?",
-                "FOCUS" to "Turn on focus mode.",
-                "TIMER 5M" to "Set a timer for 5 minutes labelled Focus.",
-                "MEMORY" to null,
+            val chips = listOf(
+                Triple("STATUS", "Give me a full system status briefing.", "send"),
+                Triple("AUDIT", "Run a quick security and network audit of this phone.", "send"),
+                Triple("WEATHER", "What is the weather like right now?", "send"),
+                Triple("FOCUS", "Turn on focus mode.", "send"),
+                Triple("TIMER 5M", "Set a timer for 5 minutes labelled Focus.", "send"),
+                Triple("WHATSAPP", "Write a WhatsApp message to my dad saying I will call him tonight.", "send"),
+                Triple(if (state.screenSharing) "LOOK AT SCREEN" else "SEE SCREEN", "Look at my screen and tell me what is on it.", "screen"),
+                Triple("MEMORY", "", "memory"),
             )
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
@@ -246,12 +267,20 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .padding(vertical = 6.dp),
             ) {
-                items(chips) { (label, prompt) ->
+                items(chips) { (label, prompt, action) ->
                     QuickChip(
                         label = label,
                         onClick = {
-                            if (!state.isBusy) {
-                                if (prompt == null) onOpenMemory() else vm.send(prompt)
+                            when (action) {
+                                "memory" -> onOpenMemory()
+                                "screen" -> {
+                                    if (state.screenSharing) {
+                                        if (!state.isBusy) vm.send(prompt)
+                                    } else {
+                                        onToggleScreenShare()
+                                    }
+                                }
+                                else -> if (!state.isBusy && prompt.isNotBlank()) vm.send(prompt)
                             }
                         },
                     )

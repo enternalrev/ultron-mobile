@@ -3,6 +3,7 @@ package ai.enternalrev.ultron.ai
 import ai.enternalrev.ultron.data.ChatMessage
 import ai.enternalrev.ultron.data.Settings
 import ai.enternalrev.ultron.data.ToolEvent
+import android.util.Base64
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -70,6 +71,7 @@ class OpenAiClient(
         val tools = toOpenAiTools(declarations)
         val text = StringBuilder()
         val events = mutableListOf<ToolEvent>()
+        val pendingImages = mutableListOf<ByteArray>()
         var useTools = tools.length() > 0
         var rounds = 0
         var callCounter = 0
@@ -85,7 +87,7 @@ class OpenAiClient(
                     .put("messages", messages)
                     .put("stream", true)
                     .put("temperature", settings.temperature.toDouble())
-                    .put("max_tokens", 2048)
+                    .put("max_tokens", if (settings.fastMode) 1024 else 2048)
                 if (useTools) {
                     body.put("tools", tools)
                     body.put("tool_choice", "auto")
@@ -156,12 +158,31 @@ class OpenAiClient(
                 val event = ToolEvent(c.name, result.summary, result.ok)
                 events.add(event)
                 onTool(event)
+                result.imageJpeg?.let { pendingImages.add(it) }
                 messages.put(
                     JSONObject()
                         .put("role", "tool")
                         .put("tool_call_id", c.id)
                         .put("content", result.response().toString()),
                 )
+            }
+            if (pendingImages.isNotEmpty()) {
+                val parts = JSONArray()
+                parts.put(
+                    JSONObject()
+                        .put("type", "text")
+                        .put("text", "Screen frame captured from the Boss's phone at the moment see_screen ran. Base your answer on what is actually visible in the image."),
+                )
+                pendingImages.forEach { bytes ->
+                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    parts.put(
+                        JSONObject()
+                            .put("type", "image_url")
+                            .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$b64")),
+                    )
+                }
+                messages.put(JSONObject().put("role", "user").put("content", parts))
+                pendingImages.clear()
             }
         }
 
